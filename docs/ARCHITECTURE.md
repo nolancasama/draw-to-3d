@@ -110,13 +110,15 @@ Each stage is timed (`diagnostics.timings`) and checks limits. Stages:
 5. **Contours**: marching squares (iso 0.5) on the coverage field, where pixels
    changed by a repair are set to exactly 0 or 1 and all others keep their
    coverage. The field is padded by one empty
-   pixel so every contour closes. Saddle cells are resolved with the cell-centre
-   average, consistent with 8-connected foreground. Outer rings CCW, holes CW
-   (in Y-up world orientation). Nesting by containment gives parent/depth;
-   even depth = outer, odd = hole. An island inside a hole is its own component.
-6. **Simplify**: Douglas–Peucker per ring (closed-ring variant anchored at the two
-   farthest points), then optional smoothing (Chaikin or Laplacian, `smoothing`
-   0..1, never moves points more than 1 px × smoothing outward). After
+   pixel so every contour closes. Saddle cells always join the two foreground
+   corners (foreground 8-connected, background 4-connected), so each component has
+   exactly one outer ring and rings never cross. Rings are traced with the solid on
+   their left: outer rings CCW, holes CW (Y-up). Each ring knows its component from
+   the labelling; nesting by containment gives parent/depth for debug output. An
+   island inside a hole is its own component.
+6. **Simplify**: optional Laplacian smoothing first (`smoothing` 0..1 → 0–3
+   iterations at λ 0.5), then closed-ring Douglas–Peucker anchored at point 0 and
+   the point farthest from it. After
    simplification each ring must remain simple and must not cross its sibling or
    parent rings; if it does, retry that ring with half the tolerance down to 0 and
    log a fallback. Rings with < 3 points or area < 0.5 px² are dropped with a
@@ -135,8 +137,8 @@ Each stage is timed (`diagnostics.timings`) and checks limits. Stages:
    `backColor`. Side faces: 'edge-sample' uses the UV of the ring point moved 1.5 px
    inward along the inward normal (so the colour is the drawing's edge colour,
    constant along depth); 'solid' uses `sideColor`.
-10. **Texture**: full-resolution document raster; transparent pixels are filled by
-    iterative dilation of neighbour colours (bleed), alpha forced to 255. Pixels
+10. **Texture**: full-resolution document raster; transparent pixels take the colour
+    of the nearest drawn pixel (multi-source BFS bleed), alpha forced to 255. Pixels
     added by `fillEnclosedRegions` take the paper colour.
 11. **Validate**: per part `validateMesh` on positions welded by exact equality:
     boundary edges, non-manifold edges, winding consistency, signed volume,

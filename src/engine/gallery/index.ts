@@ -1,0 +1,258 @@
+// Debug test gallery: representative drawings defined as code (exact, reviewable, deterministic).
+import type { ConversionSettings, DrawOp, DrawingDocument, Point, RasterImage, RGBA } from '../types';
+
+export interface GalleryExpectation {
+  ok: boolean;
+  components?: number;
+  holes?: number;
+  /** Diagnostic codes that must appear. */
+  codes?: string[];
+  /** Every part should be a closed, valid solid. */
+  closed?: boolean;
+}
+
+export interface GalleryItem {
+  id: string;
+  name: string;
+  description: string;
+  preset: 'assisted' | 'faithful';
+  document: DrawingDocument;
+  assets?: Record<string, RasterImage>;
+  /** Optional settings adjustments (e.g. background key for an imported photo). */
+  configure?: (s: ConversionSettings) => ConversionSettings;
+  expect: GalleryExpectation;
+}
+
+const S = 600;
+const BLACK: RGBA = [30, 30, 30, 255];
+const RED: RGBA = [214, 48, 49, 255];
+const BLUE: RGBA = [9, 132, 227, 255];
+const YELLOW: RGBA = [253, 203, 110, 255];
+const GREEN: RGBA = [0, 184, 148, 255];
+const ORANGE: RGBA = [225, 112, 85, 255];
+const BROWN: RGBA = [140, 90, 50, 255];
+const GREY: RGBA = [120, 120, 130, 255];
+
+let seq = 0;
+const id = () => `op-${++seq}`;
+
+function doc(ops: Omit<DrawOp, 'id'>[], size = S): DrawingDocument {
+  return {
+    width: size, height: size, paper: [255, 255, 255, 255], assets: {},
+    layers: [{ id: 'layer-1', name: 'Layer 1', visible: true, opacity: 1, ops: ops.map((o) => ({ ...o, id: id() }) as DrawOp) }],
+  };
+}
+
+const P = (x: number, y: number): Point => ({ x, y });
+const stroke = (points: Point[], width: number, color: RGBA = BLACK) => ({ kind: 'stroke' as const, points, width, color });
+const rect = (x: number, y: number, w: number, h: number, fill: RGBA | null, strokeC: RGBA | null = null, strokeWidth = 0, rotation = 0) =>
+  ({ kind: 'rect' as const, x, y, w, h, rotation, fill, stroke: strokeC, strokeWidth });
+const ellipse = (cx: number, cy: number, rx: number, ry: number, fill: RGBA | null, strokeC: RGBA | null = null, strokeWidth = 0, rotation = 0) =>
+  ({ kind: 'ellipse' as const, cx, cy, rx, ry, rotation, fill, stroke: strokeC, strokeWidth });
+const polygon = (points: Point[], fill: RGBA | null, strokeC: RGBA | null = null, strokeWidth = 0) =>
+  ({ kind: 'polygon' as const, points, fill, stroke: strokeC, strokeWidth });
+const line = (a: Point, b: Point, width: number, color: RGBA = BLACK) => ({ kind: 'line' as const, a, b, width, color });
+
+function arc(cx: number, cy: number, r: number, a0: number, a1: number, n = 32): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = a0 + ((a1 - a0) * i) / n;
+    out.push(P(cx + r * Math.cos(t), cy + r * Math.sin(t)));
+  }
+  return out;
+}
+
+function star(cx: number, cy: number, r1: number, r2: number, n: number): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i < n * 2; i++) {
+    const r = i % 2 ? r2 : r1;
+    const t = -Math.PI / 2 + (i * Math.PI) / n;
+    out.push(P(cx + r * Math.cos(t), cy + r * Math.sin(t)));
+  }
+  return out;
+}
+
+/** Deterministic lumpy circle: radius varies with a fixed sum of sines. */
+function lumpy(cx: number, cy: number, r: number, n = 90): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2;
+    const k = 1 + 0.09 * Math.sin(3 * t + 0.4) + 0.05 * Math.sin(7 * t + 1.3) + 0.03 * Math.sin(11 * t);
+    out.push(P(cx + r * k * Math.cos(t), cy + r * k * Math.sin(t) * 0.94));
+  }
+  return out;
+}
+
+/** Deterministic LCG for the noisy imported image. */
+function lcg(seed: number) {
+  let s = seed >>> 0;
+  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+}
+
+function noisyScan(): RasterImage {
+  const W = 300, H = 300;
+  const data = new Uint8ClampedArray(W * H * 4);
+  const rnd = lcg(12345);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = (y * W + x) * 4;
+    // off-white paper with grain
+    const g = 235 + Math.floor(rnd() * 15);
+    data[p] = g; data[p + 1] = g; data[p + 2] = g - 4; data[p + 3] = 255;
+    const dx = x - 150, dy = y - 155;
+    if ((dx * dx) / (95 * 95) + (dy * dy) / (70 * 70) <= 1) { data[p] = 40; data[p + 1] = 70; data[p + 2] = 160; }
+  }
+  // dust specks
+  for (let i = 0; i < 40; i++) {
+    const x = Math.floor(rnd() * (W - 3)), y = Math.floor(rnd() * (H - 3));
+    const sz = 1 + Math.floor(rnd() * 2);
+    for (let j = 0; j < sz; j++) for (let k = 0; k < sz; k++) {
+      const p = ((y + j) * W + x + k) * 4;
+      data[p] = 60; data[p + 1] = 60; data[p + 2] = 60;
+    }
+  }
+  return { width: W, height: H, data };
+}
+
+export function buildGallery(): GalleryItem[] {
+  seq = 0;
+  const items: GalleryItem[] = [];
+  const add = (it: GalleryItem) => items.push(it);
+
+  add({ id: 'square', name: 'Square', description: 'Solid square: the simplest block.', preset: 'faithful',
+    document: doc([rect(150, 150, 300, 300, ORANGE)]), expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'circle', name: 'Circle', description: 'Filled circle.', preset: 'faithful',
+    document: doc([ellipse(300, 300, 180, 180, BLUE)]), expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'star', name: 'Star', description: 'Concave five-point star.', preset: 'faithful',
+    document: doc([polygon(star(300, 310, 230, 95, 5), YELLOW, BLACK, 6)]), expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'ring', name: 'Donut', description: 'Ring with one hole.', preset: 'faithful',
+    document: doc([ellipse(300, 300, 150, 150, null, ORANGE, 90)]), expect: { ok: true, components: 1, holes: 1, closed: true } });
+
+  add({ id: 'letter-a', name: 'Letter A', description: 'Thick-stroke A with its triangular hole.', preset: 'assisted',
+    document: doc([stroke([P(150, 500), P(300, 100), P(450, 500)], 60, BLUE), line(P(210, 360), P(390, 360), 50, BLUE)]),
+    expect: { ok: true, components: 1, holes: 1, closed: true } });
+
+  add({ id: 'letter-b', name: 'Letter B', description: 'Letter B: two holes must survive.', preset: 'assisted',
+    document: doc([
+      line(P(180, 110), P(180, 490), 56, RED),
+      stroke([P(180, 110), P(320, 110), ...arc(320, 200, 90, -Math.PI / 2, Math.PI / 2), P(180, 290)], 50, RED),
+      stroke([P(180, 290), P(340, 290), ...arc(340, 390, 100, -Math.PI / 2, Math.PI / 2), P(180, 490)], 50, RED),
+    ]),
+    expect: { ok: true, components: 1, holes: 2, closed: true } });
+
+  add({ id: 'concave', name: 'Concave polygon', description: 'U-shaped polygon with deep notch.', preset: 'faithful',
+    document: doc([polygon([P(100, 120), P(240, 120), P(240, 380), P(360, 380), P(360, 120), P(500, 120), P(500, 500), P(100, 500)], GREEN)]),
+    expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'disconnected', name: 'Disconnected shapes', description: 'Three separate shapes become three parts.', preset: 'faithful',
+    document: doc([rect(60, 80, 160, 140, RED), ellipse(430, 160, 100, 80, BLUE), polygon([P(150, 520), P(300, 300), P(450, 520)], GREEN)]),
+    expect: { ok: true, components: 3, holes: 0, closed: true } });
+
+  add({ id: 'self-intersecting', name: 'Self-intersecting outline', description: 'Bow-tie polygon plus an overlapping scribble.', preset: 'faithful',
+    document: doc([
+      polygon([P(80, 120), P(520, 480), P(520, 120), P(80, 480)], ORANGE),
+      stroke([P(120, 300), P(250, 200), P(380, 380), P(260, 420), P(200, 250), P(420, 180), P(480, 300)], 22, BLUE),
+    ]),
+    expect: { ok: true, closed: true } });
+
+  add({ id: 'irregular-wheel', name: 'Irregular wheel', description: 'Lumpy, off-centre wheel with five spokes; faithful mode must keep the lumps.', preset: 'faithful',
+    document: (() => {
+      const rim = lumpy(300, 300, 220);
+      // spokes end exactly on the drawn rim
+      const spokes = [0, 1, 2, 3, 4].map((i) => line(P(318, 292), rim[(i * 18 + 3) % rim.length], 14, BLACK));
+      return doc([polygon(rim, null, BLACK, 34), ellipse(318, 292, 34, 34, GREY), ...spokes]);
+    })(),
+    expect: { ok: true, components: 1, holes: 5, closed: true } });
+
+  add({ id: 'bicycle-frame', name: 'Bicycle frame', description: 'Hand-drawn frame tubes forming two triangles.', preset: 'faithful',
+    document: doc([
+      stroke([P(140, 400), P(270, 250), P(300, 420), P(140, 400)], 16, RED),
+      stroke([P(270, 250), P(470, 240), P(300, 420)], 16, RED),
+      stroke([P(470, 240), P(505, 400)], 16, RED),
+      stroke([P(255, 215), P(285, 215)], 14, BLACK),
+      stroke([P(270, 250), P(262, 215)], 12, RED),
+      stroke([P(470, 240), P(462, 200), P(430, 195)], 12, BLACK),
+    ]),
+    expect: { ok: true, components: 1, holes: 2, closed: true } });
+
+  add({ id: 'cat', name: 'Cat silhouette', description: 'Sitting cat with ears and a tail.', preset: 'assisted',
+    document: doc([
+      ellipse(300, 410, 130, 110, GREY),
+      ellipse(300, 250, 90, 80, GREY),
+      polygon([P(220, 215), P(232, 140), P(275, 185)], GREY),
+      polygon([P(380, 215), P(368, 140), P(325, 185)], GREY),
+      stroke([P(420, 470), P(500, 440), P(520, 360), P(495, 300)], 30, GREY),
+      ellipse(270, 245, 10, 14, YELLOW), ellipse(330, 245, 10, 14, YELLOW),
+    ]),
+    expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'fish', name: 'Fish silhouette', description: 'Fish with a painted eye and stripes (colour, not holes).', preset: 'assisted',
+    document: doc([
+      ellipse(270, 300, 190, 110, ORANGE),
+      polygon([P(430, 300), P(560, 200), P(540, 300), P(560, 400)], ORANGE),
+      polygon([P(240, 200), P(320, 140), P(340, 210)], ORANGE),
+      ellipse(160, 280, 18, 18, [255, 255, 255, 255]), ellipse(160, 280, 8, 8, BLACK),
+      stroke([P(260, 210), P(240, 300), P(260, 390)], 14, [255, 255, 255, 255]),
+      stroke([P(320, 205), P(300, 300), P(320, 395)], 14, [255, 255, 255, 255]),
+    ]),
+    expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'bottle', name: 'Bottle profile', description: 'Bottle silhouette (for future rotational modelling; extruded here).', preset: 'faithful',
+    document: doc([polygon([
+      P(270, 60), P(330, 60), P(330, 120), P(340, 150), P(400, 220), P(410, 260), P(410, 520), P(400, 540),
+      P(200, 540), P(190, 520), P(190, 260), P(200, 220), P(260, 150), P(270, 120),
+    ], GREEN, BLACK, 5)]),
+    expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'multicolor', name: 'Multicoloured object', description: 'Painted interior details must appear on the front.', preset: 'faithful',
+    document: doc([
+      rect(110, 150, 380, 300, RED),
+      stroke([P(130, 230), P(470, 230)], 24, YELLOW),
+      stroke([P(130, 370), P(470, 370)], 24, BLUE),
+      ellipse(300, 300, 60, 60, GREEN),
+      polygon(star(300, 300, 45, 20, 5), [255, 255, 255, 255]),
+    ]),
+    expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'outline-only', name: 'Outline only', description: 'Unfilled outlines: closed ellipse and an open curve. Should warn OUTLINE_ONLY.', preset: 'faithful',
+    document: doc([ellipse(250, 300, 170, 200, null, BLACK, 7), stroke(arc(510, 300, 60, Math.PI * 0.6, Math.PI * 1.9, 24), 7)]),
+    expect: { ok: true, components: 2, holes: 1, codes: ['OUTLINE_ONLY'], closed: true } });
+
+  add({ id: 'outline-filled', name: 'Outline, fill enclosed', description: 'Same outline with "fill enclosed regions" on.', preset: 'assisted',
+    document: doc([ellipse(250, 300, 170, 200, null, BLACK, 7)]),
+    configure: (s) => ({ ...s, repairs: { ...s.repairs, fillEnclosedRegions: true } }),
+    expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'nested', name: 'Nested hole with island', description: 'Square frame with a separate island in its hole.', preset: 'faithful',
+    document: doc([rect(100, 100, 400, 400, null, BROWN, 60), rect(240, 240, 120, 120, BLUE)]),
+    expect: { ok: true, components: 2, holes: 1, closed: true } });
+
+  add({ id: 'gappy-outline', name: 'Outline with small gaps', description: 'Thick ring drawn with small breaks; assisted closes them.', preset: 'assisted',
+    document: doc([
+      // 16 px strokes leave ~4 px gaps between the round caps
+      stroke(arc(300, 300, 170, 0.06, Math.PI - 0.06, 40), 16, ORANGE),
+      stroke(arc(300, 300, 170, Math.PI + 0.06, 2 * Math.PI - 0.06, 40), 16, ORANGE),
+    ]),
+    expect: { ok: true, components: 1, holes: 1, closed: true } });
+
+  add({ id: 'dot', name: 'Single dot', description: 'One brush dab.', preset: 'faithful',
+    document: doc([stroke([P(300, 300)], 14)]), expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  add({ id: 'empty', name: 'Empty', description: 'Nothing drawn.', preset: 'assisted',
+    document: doc([]), expect: { ok: false, codes: ['EMPTY_DRAWING'] } });
+
+  add({ id: 'hairline', name: 'Hairline', description: '1 px line: thin-feature warning.', preset: 'faithful',
+    document: doc([line(P(100, 100), P(500, 480), 1.5)]), expect: { ok: true, codes: ['THIN_FEATURES'] } });
+
+  const scan = noisyScan();
+  const scanDoc = doc([{ kind: 'image', assetId: 'scan', x: 0, y: 0, w: 600, h: 600 } as Omit<DrawOp, 'id'>]);
+  scanDoc.assets = { scan: { id: 'scan', mime: 'image/png', dataUrl: '', width: scan.width, height: scan.height } };
+  add({ id: 'noisy-import', name: 'Noisy imported image', description: 'Scanned blob on grainy paper with dust; background keyed out, specks removed (assisted).',
+    preset: 'assisted', document: scanDoc, assets: { scan },
+    configure: (s) => ({ ...s, extraction: { ...s.extraction, backgroundKey: { color: [242, 242, 238, 255], tolerance: 40, connectedToBorderOnly: false } } }),
+    expect: { ok: true, components: 1, holes: 0, closed: true } });
+
+  return items;
+}

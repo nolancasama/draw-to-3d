@@ -70,3 +70,33 @@ reviewable.
 
 **Not done (as the plan says):** no fake placeholders for bevel, inflation, lathe,
 multi-view or multipart. The method registry lists only methods that work.
+
+## 2026-12-06: Engine implementation choices (Phase 1)
+
+- **Saddle cells always join foreground.** This replaces the planned cell-centre
+  average. Why: it matches 8-connected component labelling exactly, so every
+  component has one outer ring and rings can be assigned to components without
+  geometric tests. The cell-centre rule can split one labelled component into two
+  rings.
+- **Smoothing runs before simplification**, as Laplacian smoothing (0–3 iterations).
+  Why: smoothing the dense raw contour is meaningful. Smoothing a simplified
+  polygon only rounds its corners.
+- **Simplification fallback per ring:** if a simplified ring crosses itself or a
+  sibling, that ring is retried with half the tolerance, then with 0, then raw. Raw
+  marching-squares rings are valid by construction, so the fallback always ends.
+  Each step is logged in `diagnostics.fallbacks`.
+- **Analysis downsampling uses an integer factor** k = ceil(longSide / resolution).
+  Why: it is exact and deterministic. A 600 px document at medium quality (512) is
+  analysed at k = 2.
+- **OUTLINE_ONLY heuristic:** enclosed background area > 2× foreground area. A
+  filled donut does not trigger it. A 7 px outline around an ellipse does.
+- **THIN_FEATURES:** any component whose deepest pixel is ≤ √2 analysis px from
+  the background.
+- **Flood fill paints behind translucent pixels** up to 2 px past the filled region,
+  but never into fully transparent pixels. Why: without this, the anti-aliased
+  inner edge of an outline left a semi-transparent crack between the outline and
+  the fill. The crack read as background and produced a spurious thin hole.
+- **Texture bleed is nearest-seed BFS**, not neighbour averaging. Why: it is O(N)
+  with typed arrays (3× faster) and edge colours stay crisp.
+- **Convex rect/ellipse coverage fast path:** a pixel with all four corners inside is
+  fully covered. The output is identical to full supersampling, and much faster.

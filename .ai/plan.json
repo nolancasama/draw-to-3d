@@ -1,0 +1,16 @@
+{
+  "id": "draw-to-3d-phase1",
+  "task": "Phase 1 of the draw-to-3d engine: deterministic rasterizer, raster-to-contour pipeline, flat extrusion, validation, mass properties, IO, worker client, plus the laboratory UI with Three.js viewport and debug panel",
+  "slices": [
+    { "id": "contract", "task": "Plan review, architecture, frozen types.ts contract, design decisions", "keep": true },
+    { "id": "engine", "task": "Implement src/engine (raster, pipeline, extrude method, mesh validation/properties, io, gallery, worker client) with vitest unit tests against the frozen contract",
+      "dependsOn": ["contract"], "volume": 12, "bounded": true, "exploration": "local",
+      "startingPoints": ["src/engine/types.ts", "docs/ARCHITECTURE.md", "DESIGN_DECISIONS.md"],
+      "validation": ["npm run typecheck", "npm test"] },
+    { "id": "lab", "task": "Implement src/adapters/three and src/lab (drawing editor on engine rasterizer, 3D viewport, settings panel, debug panel, exports) with Playwright functional specs",
+      "dependsOn": ["engine"], "volume": 10, "bounded": true, "exploration": "local",
+      "startingPoints": ["src/engine/index.ts", "docs/ARCHITECTURE.md", "AGENTS.md"],
+      "validation": ["npm run typecheck", "npm run build", "npm run e2e"] },
+    { "id": "acceptance", "task": "Visual acceptance of the eight Phase 1 demonstrations, performance report", "dependsOn": ["lab"], "keep": true }
+  ]
+}
