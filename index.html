@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>draw-to-3d lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 11l6-8 6 8-6 3z' fill='%232f6fed'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/src/lab/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">draw-to-3d <span>lab</span></div>
+    <div class="file-actions">
+      <button data-action="new" title="New drawing">New</button>
+      <button data-action="open" title="Open project (.json)">Open…</button>
+      <button data-action="save" title="Save editable project (.json)">Save</button>
+      <span class="sep"></span>
+      <button data-action="import" title="Import a PNG/JPEG as a layer">Import image…</button>
+      <span class="sep"></span>
+      <button data-action="export-glb" title="Export the 3D model as GLB">Export GLB</button>
+      <button data-action="export-engine" title="Export mesh + physics metadata for other engines">Export engine data</button>
+    </div>
+    <div class="convert-actions">
+      <label class="check"><input type="checkbox" data-testid="auto-convert" id="auto-convert" checked /> Auto update</label>
+      <button class="primary" data-action="convert" data-testid="convert">Convert</button>
+      <span class="status-pill" id="status" data-testid="status">Ready</span>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="panel draw-panel">
+      <nav class="tool-rail" id="tool-rail" aria-label="Drawing tools"></nav>
+      <div class="draw-main">
+        <div class="canvas-host" id="canvas-host"></div>
+        <div class="tool-options" id="tool-options"></div>
+      </div>
+    </section>
+    <section class="panel view-panel">
+      <div class="view-toolbar" id="view-toolbar"></div>
+      <div class="viewport-host" id="viewport-host">
+        <div class="viewport-message" id="viewport-message" data-testid="viewport-message" hidden></div>
+        <div class="viewport-stats" id="viewport-stats" data-testid="viewport-stats"></div>
+      </div>
+    </section>
+    <aside class="panel side-panel">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="settings" class="active">Settings</button>
+        <button role="tab" data-tab="results" data-testid="tab-results">Results</button>
+        <button role="tab" data-tab="debug" data-testid="tab-debug">Debug</button>
+      </div>
+      <div class="tab-body" data-body="settings" id="settings-body"></div>
+      <div class="tab-body" data-body="results" id="results-body" hidden></div>
+      <div class="tab-body" data-body="debug" id="debug-body" hidden></div>
+    </aside>
+  </main>
+  <input type="file" id="file-open" accept=".json,application/json" hidden />
+  <input type="file" id="file-import" accept="image/png,image/jpeg" hidden />
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

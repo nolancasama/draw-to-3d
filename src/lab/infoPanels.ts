@@ -1,0 +1,132 @@
+import type { ConversionResult, Measured, PhysicalProperties, Vec3 } from '../engine';
+import type { ViewportStats } from './viewport';
+import type { LabState } from './state';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const m = (v: number) => (Math.abs(v) >= 1 ? `${v.toFixed(3)} m` : `${(v * 100).toFixed(1)} cm`);
+const vec = (v: Vec3, f: (n: number) => string) => v.map(f).join(' × ');
+function measured<T>(x: Measured<T>, f: (v: T) => string): string {
+  return x.available ? esc(f(x.value)) : `<span class="na" title="${esc(x.reason)}">not available</span>`;
+}
+
+function propertiesTable(p: PhysicalProperties, density: number): string {
+  const rows: [string, string][] = [
+    ['Size (W × H × D)', esc(vec(p.dimensions, m))],
+    ['Surface area', esc(`${(p.surfaceArea * 1e4).toFixed(1)} cm²`)],
+    ['Volume', measured(p.volume, (v) => `${(v * 1e6).toFixed(1)} cm³`)],
+    ['Mass', measured(p.mass, (v) => (v >= 1 ? `${v.toFixed(3)} kg` : `${(v * 1000).toFixed(1)} g`) + ` @ ${density} kg/m³`)],
+    ['Centre of mass', measured(p.centerOfMass, (v) => v.map((n) => (n * 100).toFixed(1)).join(', ') + ' cm')],
+    ['Inertia (Ixx, Iyy, Izz)', measured(p.inertiaTensor, (v) => [v[0], v[4], v[8]].map((n) => n.toExponential(2)).join(', ') + ' kg·m²')],
+    ['Bounds min', esc(vec(p.bounds.min, (n) => (n * 100).toFixed(1)) + ' cm')],
+    ['Bounds max', esc(vec(p.bounds.max, (n) => (n * 100).toFixed(1)) + ' cm')],
+  ];
+  return `<table class="kv" data-testid="properties">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+}
+
+export function renderResults(host: HTMLElement, state: LabState): void {
+  const r = state.result;
+  if (!r) { host.innerHTML = '<p class="note">Convert a drawing to see its measurements and any problems found.</p>'; return; }
+  const d = r.diagnostics;
+  const parts: string[] = [];
+  parts.push(`<div class="section"><div class="section-head"><h4>Outcome</h4></div>`);
+  parts.push(r.ok
+    ? `<div class="msg info" data-testid="outcome">Converted ${r.parts.length} part${r.parts.length === 1 ? '' : 's'}, ${d.stats.holes} hole${d.stats.holes === 1 ? '' : 's'}, ${d.stats.triangles.toLocaleString()} triangles in ${d.totalMs.toFixed(0)} ms.</div>`
+    : `<div class="msg error" data-testid="outcome">The drawing could not be converted. It has not been changed.</div>`);
+  for (const msg of d.messages) {
+    parts.push(`<div class="msg ${msg.severity}" data-code="${esc(msg.code)}"><div>${esc(msg.message)}</div>${msg.suggestion ? `<div class="suggest">→ ${esc(msg.suggestion)}</div>` : ''}<div class="code">${esc(msg.code)}</div></div>`);
+  }
+  parts.push('</div>');
+  if (r.properties) {
+    parts.push(`<div class="section"><div class="section-head"><h4>Whole object</h4></div>${propertiesTable(r.properties, state.settings.material.densityKgPerM3)}</div>`);
+  }
+  if (r.parts.length > 1) {
+    parts.push(`<div class="section"><div class="section-head"><h4>Parts</h4></div><table class="kv">`);
+    for (const p of r.parts) {
+      const v = p.validation;
+      const solid = v.closed && v.manifold && v.consistentWinding && v.outwardOriented;
+      parts.push(`<tr><td>${esc(p.id)} ${solid ? '<span class="pass">✓ solid</span>' : '<span class="fail">open</span>'}</td><td>${measured(p.properties.mass, (x) => `${(x * 1000).toFixed(1)} g`)}</td></tr>`);
+    }
+    parts.push('</table></div>');
+  }
+  parts.push(`<div class="section"><div class="section-head"><h4>Changes made to the drawing</h4></div>`);
+  if (!d.repairs.length && !d.fallbacks.length) parts.push('<p class="note" data-testid="no-repairs">None. The geometry follows the drawing exactly.</p>');
+  else {
+    parts.push('<ul class="plain" data-testid="repairs">');
+    for (const x of d.repairs) parts.push(`<li><b>${x.origin === 'numerical' ? 'Numerical fix' : 'Correction'}:</b> ${esc(x.description)}</li>`);
+    for (const f of d.fallbacks) parts.push(`<li><b>Fallback:</b> ${esc(f)}</li>`);
+    parts.push('</ul>');
+  }
+  parts.push('</div>');
+  host.innerHTML = parts.join('');
+}
+
+export interface DebugHooks {
+  loadGallery: (id: string) => void;
+  runGallery: () => void;
+  galleryIds: { id: string; name: string }[];
+  setNormals: (on: boolean) => void;
+  setBounds: (on: boolean) => void;
+}
+
+/** Static controls are built once; dynamic readouts refresh via updateDebug. */
+export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks): void {
+  host.innerHTML = `
+    <div class="section"><div class="section-head"><h4>Test gallery</h4></div>
+      <div class="field"><select class="full" data-testid="gallery-select">${hooks.galleryIds.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select></div>
+      <div style="display:flex;gap:6px"><button data-testid="gallery-load">Load drawing</button><button data-testid="gallery-run">Run all gallery tests</button></div>
+      <div id="gallery-results" data-testid="gallery-results"></div>
+    </div>
+    <div class="section"><div class="section-head"><h4>Show on drawing</h4></div>
+      <label class="check"><input type="checkbox" data-ov="mask"> Foreground mask (green added, red removed)</label><br>
+      <label class="check"><input type="checkbox" data-ov="rawContours"> Raw contours</label><br>
+      <label class="check"><input type="checkbox" data-ov="simplified" data-testid="ov-simplified"> Simplified contours (blue = holes)</label><br>
+      <label class="check"><input type="checkbox" data-ov="triangulation"> Cap triangulation</label>
+    </div>
+    <div class="section"><div class="section-head"><h4>Show in 3D</h4></div>
+      <label class="check"><input type="checkbox" data-v3="normals"> Vertex normals</label><br>
+      <label class="check"><input type="checkbox" data-v3="bounds"> Bounding box</label>
+    </div>
+    <div class="section"><div class="section-head"><h4>Stage timings</h4></div><div id="dbg-timings" data-testid="timings"></div></div>
+    <div class="section"><div class="section-head"><h4>Statistics</h4></div><div id="dbg-stats" data-testid="debug-stats"></div></div>
+    <div class="section"><div class="section-head"><h4>Mesh validation</h4></div><div id="dbg-valid"></div></div>`;
+  const sel = host.querySelector<HTMLSelectElement>('[data-testid=gallery-select]')!;
+  host.querySelector('[data-testid=gallery-load]')!.addEventListener('click', () => hooks.loadGallery(sel.value));
+  host.querySelector('[data-testid=gallery-run]')!.addEventListener('click', () => hooks.runGallery());
+  host.querySelectorAll<HTMLInputElement>('[data-ov]').forEach((cb) => {
+    cb.addEventListener('change', () => { (state.overlays as unknown as Record<string, boolean>)[cb.dataset.ov!] = cb.checked; state.emit('overlays'); });
+  });
+  host.querySelectorAll<HTMLInputElement>('[data-v3]').forEach((cb) => {
+    cb.addEventListener('change', () => (cb.dataset.v3 === 'normals' ? hooks.setNormals(cb.checked) : hooks.setBounds(cb.checked)));
+  });
+}
+
+export function updateDebug(host: HTMLElement, r: ConversionResult | null, vs: ViewportStats | null): void {
+  const t = host.querySelector('#dbg-timings');
+  const st = host.querySelector('#dbg-stats');
+  const va = host.querySelector('#dbg-valid');
+  if (t && r) {
+    const max = Math.max(1, ...r.diagnostics.timings.map((x) => x.ms));
+    t.innerHTML = `<table class="timings">${r.diagnostics.timings.map((x) => `<tr><td>${x.stage}</td><td><div class="bar" style="width:${(x.ms / max) * 100}%"></div></td><td>${x.ms.toFixed(1)} ms</td></tr>`).join('')}<tr><td><b>total</b></td><td></td><td><b>${r.diagnostics.totalMs.toFixed(1)} ms</b></td></tr></table>`;
+  }
+  if (st) {
+    const s = r?.diagnostics.stats;
+    const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    const rows: [string, string][] = [];
+    if (s) {
+      rows.push(['Components', String(s.components)], ['Holes', String(s.holes)], ['Contour points (raw → simplified)', `${s.contourPointsRaw} → ${s.contourPointsSimplified}`],
+        ['Vertices', s.vertices.toLocaleString()], ['Triangles', s.triangles.toLocaleString()], ['Texture', `${s.textureWidth} × ${s.textureHeight}`],
+        ['Foreground area', `${s.foregroundPixels.toLocaleString()} px²`]);
+    }
+    if (vs) rows.push(['FPS', String(vs.fps)], ['Draw calls', String(vs.drawCalls)], ['GPU geometries / textures', `${vs.geometries} / ${vs.textures}`], ['Renderer', vs.renderer]);
+    rows.push(['JS heap', mem ? `${(mem.usedJSHeapSize / 1048576).toFixed(1)} MB` : 'not measurable in this browser']);
+    st.innerHTML = `<table class="kv">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')}</table>`;
+  }
+  if (va && r) {
+    va.innerHTML = r.parts.length ? `<table class="kv">${r.parts.map((p) => {
+      const v = p.validation;
+      const flags = [v.closed ? 'closed' : `${v.boundaryEdges} open edges`, v.manifold ? 'manifold' : `${v.nonManifoldEdges} non-manifold`, v.consistentWinding ? 'winding ok' : 'winding mixed', v.outwardOriented ? 'outward' : 'inverted', `${v.degenerateTriangles} degenerate`, `${v.nonFiniteValues} NaN`];
+      const good = v.closed && v.manifold && v.consistentWinding && v.outwardOriented && !v.degenerateTriangles && !v.nonFiniteValues;
+      return `<tr><td>${p.id}</td><td class="${good ? 'pass' : 'fail'}">${flags.join(', ')}</td></tr>`;
+    }).join('')}</table>` : '<p class="note">No mesh.</p>';
+  }
+}

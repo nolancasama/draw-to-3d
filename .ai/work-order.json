@@ -1,21 +1,7 @@
 {
-  "task": "Implement the Phase 1 pure-TypeScript conversion engine under src/engine/ against the frozen contract src/engine/types.ts, exactly as specified in docs/ARCHITECTURE.md (module layout, public API, rasterizer, 13-stage pipeline, presets, diagnostic codes, worker client). Read DESIGN_DECISIONS.md first: it explains the raster-first pipeline, deterministic op-replay rasterizer, colour rules, and cancellation-by-termination.",
+  "task": "Implement src/adapters/three and src/lab: laboratory UI (drawing editor on the engine rasterizer, Three.js viewport, settings panel, debug panel, exports) against the committed engine API",
   "requirements": [
-    "src/engine/index.ts exports the full public API listed in docs/ARCHITECTURE.md: defaultSettings, validateSettings, createDocument, renderDocument, renderLayer, applyOp (returns a dirty rect for incremental editor updates), convert, listMethods, validateMesh, computeProperties, serializeProject, parseProject, toEngineData. ConversionClient lives in src/engine/worker/ (browser-only module; it must not be imported by index.ts so Node tests stay DOM-free) with a worker entry file usable via `new Worker(new URL('./conversion.worker.ts', import.meta.url), {type:'module'})`.",
-    "src/engine/** imports nothing except earcut and its own files. No DOM, three, or rapier. Deterministic: no Math.random, no Date in geometry, fixed iteration order. Same input -> byte-identical typed arrays.",
-    "Deterministic rasterizer for every DrawOp kind (stroke, erase, line, rect, ellipse, polygon with non-zero fill, layer-local 4-connected flood fill with tolerance, bilinear image), layer opacity/visibility compositing, paper never rendered (background alpha 0).",
-    "Pipeline per ARCHITECTURE.md: mask with alpha threshold + optional background key + area downsample to analysisResolution keeping a coverage field; requested repairs (close gaps, remove specks, fill small holes, fill enclosed regions) each logged as RepairRecord with amounts; 8-connected components ordered by bbox (top,left); marching squares iso 0.5 with padding and consistent saddle rule; ring orientation and nesting (parent/depth, holes); Douglas-Peucker + optional smoothing with the halve-tolerance fallback when a ring becomes non-simple or crosses another ring (logged in diagnostics.fallbacks); drop degenerate rings as disclosed numerical repairs; earcut caps with area-sum check.",
-    "Extrude method in src/engine/methods/extrude.ts behind a registry (methods/registry.ts) with a shared method interface so later methods plug in. Front cap +Z, back cap -Z, side walls with flat/smooth normal split at 30 degrees; world placement per types.ts header (meters via metersPerPixel, centred X on foreground bbox, min y = 0, depth centred on z=0); UVs per ARCHITECTURE step 9 including 1.5 px inward edge-sample for sides; face groups contiguous; materials array describing front/back/side per settings.",
-    "Texture: full-resolution raster with colour bleed into transparent pixels, alpha 255; enclosed-fill pixels take paper colour.",
-    "validateMesh with position welding (exact equality): boundary edges, non-manifold edges, winding consistency, signed volume orientation, degenerate triangles, non-finite values. computeProperties: bounds, dimensions, surface area always; volume, mass, centre of mass, inertia tensor about COM (row-major 3x3) only for closed+manifold+outward meshes, else Measured {available:false, reason}. Aggregate properties only if all parts qualify.",
-    "Diagnostics: every stage timed into diagnostics.timings; stats filled; all Phase 1 codes from ARCHITECTURE.md implemented, including OUTLINE_ONLY detection (thin-stroke foreground enclosing empty regions) with a suggestion; limits enforced with LIMIT_* errors; top-level try/catch returns ok:false + INTERNAL_ERROR, convert never throws. debug:true fills diagnostics.stages.",
-    "Presets and quality presets per the ARCHITECTURE.md table; validateSettings returns Diagnostics for out-of-range values instead of throwing.",
-    "io: serializeProject/parseProject (ProjectFile with format + formatVersion; parse validates shape, rejects unknown format/newer versions with a clear error, includes a migration hook), toEngineData (typed arrays -> number arrays, collision entries as triangle-mesh with a convexity flag).",
-    "ConversionClient: one module worker; latest call wins (older promise resolves {cancelled:true}); busy worker past a short grace period is terminated and respawned; timeoutMs -> terminate and resolve ok:false with TIMEOUT diagnostic; transfer typed arrays back.",
-    "src/engine/gallery/: DrawingDocuments built in code (exported list with id, name, description, recommended preset): square, circle, concave star, donut/ring, letter A, letter B (two holes), concave polygon, disconnected shapes, self-intersecting polygon outline (figure-eight polygon op AND an overlapping-stroke scribble), irregular (lumpy, off-centre) wheel with spokes, bicycle frame from strokes, cat silhouette, fish silhouette, bottle profile, multicolour object with painted interior details, outline-only drawing (open/closed outline strokes), nested hole with island, single dot, empty, thin hairline, noisy 'imported' raster with stray specks.",
-    "vitest unit tests in tests/unit/ (node env): rasterizer determinism and op coverage; contour extraction counts (components, holes) for each gallery item; winding (outer CCW/holes CW); every gallery mesh that should be closed IS closed, manifold, outward, zero degenerate, zero non-finite; letter B has exactly 2 holes, ring 1, disconnected N parts; volume of a known square and a known disk within 1% of analytic (area*depth) and COM at the analytic centre, inertia of a box within 2% of analytic; faithful mode preserves the irregular wheel (its radial profile variance stays within 5% of the drawn one, i.e. not rounded); assisted repairs are logged and faithful records only numerical repairs; empty/dot/oversized/NaN-settings inputs return structured errors and never throw; determinism (two converts -> identical arrays); io round-trip equality and rejection of malformed/newer files; engine-data export shape.",
-    "tests/bench/gallery.bench.test.ts: converts every gallery item at low/medium/high quality and prints a table (ms per stage total, triangles, vertices) to stdout; asserts only correctness, never timing.",
-    "Update CURRENT_STATE.md (engine status, measured Node timings table from the bench, known limitations) and append to DESIGN_DECISIONS.md any meaningful decision you make that the spec leaves open (e.g. saddle rule details, OUTLINE_ONLY heuristic, smoothing algorithm choice)."
+    "see docs/ARCHITECTURE.md Three adapter and DESIGN_DECISIONS Phase 1 tool list"
   ],
   "constraints": [
     "Do NOT modify src/engine/types.ts. If the contract is genuinely insufficient, stop and report exactly what is missing instead of changing it.",
@@ -26,14 +12,25 @@
     "On Windows run vitest from PowerShell, not Git Bash.",
     "Do not commit; leave changes in the working tree."
   ],
-  "startingPoints": ["src/engine/types.ts", "docs/ARCHITECTURE.md", "DESIGN_DECISIONS.md", "AGENTS.md", "package.json", "vite.config.ts"],
-  "validation": ["npm run typecheck", "npm test"],
-  "category": "geometry-engine",
-  "complexity": "hard",
+  "startingPoints": [
+    "src/engine/index.ts",
+    "src/engine/worker/client.ts",
+    "docs/ARCHITECTURE.md"
+  ],
+  "validation": [
+    "npm run typecheck",
+    "npm run build",
+    "npm run e2e"
+  ],
+  "category": "ui-3d",
+  "complexity": "medium",
   "bounded": true,
-  "exploration": "none",
+  "exploration": "local",
   "risk": "medium",
   "expectedCost": "large",
-  "executionStyle": "deep-reasoning",
-  "behavioralAcceptance": { "owner": "controller", "description": "Controller reviews gallery results and bench output; visual judgment happens after the lab order." }
+  "executionStyle": "standard",
+  "behavioralAcceptance": {
+    "owner": "controller",
+    "description": "Controller reviews gallery results and bench output; visual judgment happens after the lab order."
+  }
 }

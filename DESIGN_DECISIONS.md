@@ -100,3 +100,25 @@ multi-view or multipart. The method registry lists only methods that work.
   with typed arrays (3× faster) and edge colours stay crisp.
 - **Convex rect/ellipse coverage fast path:** a pixel with all four corners inside is
   fully covered. The output is identical to full supersampling, and much faster.
+
+## 2026-12-06: Lab and texture decisions (Phase 1)
+
+- **Edge-sampled side colour uses a 3 px inset**, not 1.5 px. Why: visual review of
+  an upscaled imported photo showed whitish streaks on the sides. At 1.5 px the
+  sample landed in the bilinear fringe where object and paper blend.
+- **Background-keyed pixels are empty for the texture.** Object colours bleed into
+  them, so paper colour never reaches the sides or the front edge.
+- **The lab always sends the DrawingDocument to the worker, not the displayed
+  pixels.** This keeps the project file the single source of truth, at about 10 ms
+  of re-rasterization per conversion. Sending the cached raster is the first
+  optimization to try if Chromebook timing needs it.
+- **A failed conversion clears the 3D view and shows the error with its
+  suggestion.** It never leaves the previous model in place, which would look like
+  a successful result.
+- **Importing an image with opaque corners turns on background removal**, using
+  the corner colour. The lab says so in a message, and the setting stays visible
+  and can be undone.
+- **Back fill light:** a weak light from behind, so the back face, which shows the
+  drawing "seen through", can be inspected.
+- **Playwright pinned to 1.63.0**, the version whose Chromium build is installed
+  on this machine. This matches magic-stationery.

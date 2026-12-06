@@ -7,13 +7,15 @@ import type { RasterImage, RGBA } from '../types';
  * the paper colour (regions added by "fill enclosed" / "fill holes").
  */
 export function buildTexture(img: RasterImage, paper: RGBA, paperMask: Uint8Array | null, maskW: number,
-  scale: number, alphaThreshold: number): RasterImage {
+  scale: number, alphaThreshold: number, keyed: Uint8Array | null = null): RasterImage {
   const W = img.width, H = img.height, s = img.data;
   const out = new Uint8ClampedArray(W * H * 4);
   const known = new Uint8Array(W * H);
   let anyKnown = false;
   for (let i = 0; i < W * H; i++) {
     const p = i * 4;
+    // background-keyed pixels are not part of the object: let object colours bleed into them
+    if (keyed && keyed[i]) continue;
     if (paperMask && s[p + 3] < alphaThreshold) {
       const x = i % W, y = (i - x) / W;
       if (paperMask[((y / scale) | 0) * maskW + ((x / scale) | 0)]) {

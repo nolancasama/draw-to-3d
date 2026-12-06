@@ -10,6 +10,8 @@ export interface Field {
   iso: number;
   /** Analysis px -> document px. */
   scale: number;
+  /** Document-resolution mask of pixels removed by the background key (null if no key). */
+  keyed: Uint8Array | null;
 }
 
 export interface Mask { width: number; height: number; data: Uint8Array }
@@ -31,7 +33,7 @@ export function buildField(img: RasterImage, ex: ExtractionSettings): Field {
       if (a) value[ay * aw + ((x / k) | 0)] += a * inv;
     }
   }
-  return { width: aw, height: ah, value, iso: ex.alphaThreshold / 255, scale: k };
+  return { width: aw, height: ah, value, iso: ex.alphaThreshold / 255, scale: k, keyed };
 }
 
 function backgroundKeyMask(img: RasterImage, ex: ExtractionSettings): Uint8Array | null {

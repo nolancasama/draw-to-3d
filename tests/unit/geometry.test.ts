@@ -207,6 +207,19 @@ describe('colours', () => {
     }
   });
 
+  test('background-keyed paper never shows on edge-sampled sides', () => {
+    const r = convertItem(item('noisy-import'));
+    const p = r.parts[0];
+    const side = p.groups.find((x) => x.group === 'side')!;
+    const t = r.texture!;
+    for (let i = side.start; i < side.start + side.count; i += 3) {
+      const v = p.indices[i];
+      const x = Math.min(t.width - 1, Math.floor(p.uvs[2 * v] * t.width)), y = Math.min(t.height - 1, Math.floor(p.uvs[2 * v + 1] * t.height));
+      const q = (y * t.width + x) * 4;
+      expect(t.data[q + 2] - t.data[q]).toBeGreaterThan(60); // blue blob, not grey paper
+    }
+  });
+
   test('solid side and back colours are reported as flat materials', () => {
     const s = defaultSettings('faithful');
     s.method = { ...s.method, sideColoring: 'solid', backFace: 'solid' };

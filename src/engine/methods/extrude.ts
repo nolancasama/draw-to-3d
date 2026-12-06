@@ -3,8 +3,9 @@ import type { ExtrudeSettings, MaterialDescription } from '../types';
 import type { ComponentShape, ConversionMethodImpl, MethodContext, PartGeometry } from './types';
 
 const SPLIT_COS = Math.cos((30 * Math.PI) / 180);
-/** Side UVs sample the drawing this far inside the outline (document px). */
-const EDGE_SAMPLE_INSET = 1.5;
+/** Side UVs sample the drawing this far inside the outline (document px). 3 px clears the
+ *  anti-aliased fringe of strokes and of upscaled imported images (see DESIGN_DECISIONS). */
+const EDGE_SAMPLE_INSET = 3;
 
 export const extrudeMethod: ConversionMethodImpl<ExtrudeSettings> = {
   id: 'extrude',

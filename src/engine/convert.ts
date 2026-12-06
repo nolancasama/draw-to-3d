@@ -275,7 +275,7 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
   // 9–10. Materials + texture
   const materials = method.materials(settings.method, ctx);
   const paperMask = rep.records.some((r) => r.kind === 'fill-enclosed' || r.kind === 'fill-holes') ? rep.filledHoles : null;
-  const texture = buildTexture(image, paper, paperMask, mask.width, k, settings.extraction.alphaThreshold);
+  const texture = buildTexture(image, paper, paperMask, mask.width, k, settings.extraction.alphaThreshold, field.keyed);
   diag.stats.textureWidth = texture.width;
   diag.stats.textureHeight = texture.height;
   stage('texture');
