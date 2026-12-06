@@ -1,0 +1,72 @@
+# Design Decisions
+
+Records why the project is the way it is. Git holds the detailed history.
+Format: date — decision. Why. Rejected alternatives.
+
+## 2026-12-06 — Review of the original project plan
+
+The original brief (universal procedural 2D-to-3D engine, six phases) was accepted
+in its goals and phasing, with these changes:
+
+**Accepted as written:** standalone pure-TS engine with Three.js only as an adapter;
+deterministic, local, no AI; Phase 1 first; assisted vs faithful presets with all
+corrections disclosed; separate appearance from physics; "unavailable" instead of
+misleading measurements; structured diagnostics; gallery-driven regression tests.
+
+**Modified:**
+
+1. **One raster-first pipeline.** Every input (freehand, vector shapes, fill, PNG)
+   is rasterized, then contours are extracted from the mask by marching squares.
+   Why: marching squares can't produce self-intersecting rings, and it handles
+   overlapping strokes, open outlines and imported images with one code path.
+   Rejected: a separate exact vector-contour path, which needs polygon boolean
+   operations to merge overlapping shapes and has two sets of edge cases.
+   Cost: precision is limited by analysis resolution (≤ 1 analysis px, sub-pixel
+   interpolated), which is far below drawing noise.
+2. **The drawing document is an op list replayed by the engine's own
+   deterministic rasterizer**, not Canvas2D. Why: the same project file gives the
+   same pixels, and therefore the same mesh, in Node tests, in a worker and in any
+   browser. That makes the plan's determinism requirement testable. Canvas2D
+   anti-aliasing differs between browsers and GPUs. Ops also keep vector shapes
+   editable and make undo trivial.
+3. **Phase 1 drawing tools trimmed.** In: brush, width, eraser, line, rectangle,
+   ellipse, polygon, fill, colour, undo/redo, clear, grid + snap, mirror symmetry,
+   PNG import, basic layers (add, hide, select, delete). Deferred to a Phase 1b:
+   the selection tool and move/resize/rotate. Why: they need hit-testing and
+   transform handles over raster ops, which is a project of its own and adds no
+   conversion capability. Op ids are in the format so selection can come later
+   without a format change.
+4. **Symmetry correction (assisted mode) deferred.** It materially changes the
+   design and needs an axis-detection method. It belongs with Phase 2 repairs.
+5. **Open outlines get an explicit "Fill enclosed regions" repair, not automatic
+   filling.** A child's outline drawing would otherwise become a thin wire band.
+   Filling automatically would also fill a deliberate hole (an outlined donut is
+   indistinguishable from an outlined plate). So the engine detects outline-only
+   drawings (`OUTLINE_ONLY`) and suggests the toggle. It is off in both presets;
+   a host game can turn it on.
+6. **Coordinate convention fixed now:** meters, +Y up, +Z front, bottom-centre
+   pivot, glTF UVs. Why: export, physics and a future Godot adapter all depend on
+   it, and changing it later breaks saved projects.
+7. **Pulled forward from Phase 6 into Phase 1:** project JSON save/load (with
+   format version), engine-data JSON export and a basic GLB export. Why: the
+   format must be versioned from the first saved file, and GLB through the Three
+   adapter is small. Mass properties (volume, centre of mass, inertia) are also
+   computed in Phase 1 because they're cheap on closed meshes and they exercise
+   the watertightness check. Rapier stays in Phase 5.
+8. **Colour rules for unseen surfaces:** front shows the drawing. Back defaults to
+   the drawing "seen through" (mirrored, like a cut-out), with a flat colour as the
+   alternative. Sides default to the colour at the nearest edge of the drawing,
+   constant along depth, with a flat colour as the alternative. The texture is
+   bled into transparent pixels so edges never sample black.
+9. **Cancellation means worker termination.** Synchronous geometry code can't be
+   interrupted cooperatively without SharedArrayBuffer (which needs COOP/COEP
+   headers that host games may not set). Latest request wins. Stale results are
+   dropped, and a worker past its budget is terminated and respawned.
+
+**Added:** stable diagnostic codes; `Measured<T>` so a missing measurement can't be
+shown as a number; disclosure of every repair as `requested` or `numerical`; gallery
+drawings defined as code (DrawingDocuments) rather than PNGs, so they're exact and
+reviewable.
+
+**Not done (as the plan says):** no fake placeholders for bevel, inflation, lathe,
+multi-view or multipart. The method registry lists only methods that work.

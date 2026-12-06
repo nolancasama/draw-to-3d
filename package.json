@@ -1,0 +1,33 @@
+{
+  "name": "draw-to-3d",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Deterministic procedural 2D-drawing-to-3D conversion engine and testing laboratory",
+  "scripts": {
+    "dev": "vite --port 4186",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:engine": "vitest run tests/unit",
+    "bench": "vitest run tests/bench",
+    "e2e": "node tests/support/test-lock.mjs -- \"npm run build && playwright test --project=functional\"",
+    "e2e:visual": "node tests/support/test-lock.mjs -- \"npm run build && playwright test --project=visual --pass-with-no-tests\"",
+    "e2e:perf": "node tests/support/test-lock.mjs -- \"npm run build && playwright test --project=perf --pass-with-no-tests\"",
+    "e2e:full": "node tests/support/test-lock.mjs -- \"npm run build && playwright test --pass-with-no-tests\"",
+    "e2e:compat": "node tests/support/test-lock.mjs --swiftshader -- \"npm run build && playwright test --project=functional\"",
+    "test:kit": "node --test tests/support/kit.selftest.mjs"
+  },
+  "dependencies": {
+    "earcut": "^3.0.1",
+    "three": "^0.171.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@types/three": "^0.171.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.0"
+  }
+}
