@@ -62,6 +62,17 @@ laboratory. Phase 2 (bevel, inflation, rotation) has not started.
    a constrained interior triangulation), then rotational modelling. Each is a new
    `methods/*` module plus a `MethodSettings` member.
 
+## Profile solids + Godot port (2026-12-08)
+- `src/engine/profile/` `buildProfileSolid`: a vector outline becomes a
+  mesh, convex collision pieces and mass properties. Constructions: solid,
+  shell, open, panel.
+- `godot/addons/draw_to_3d/` is the GDScript port. It matches the TS output
+  on 21/21 conformance cases (`npm run test:godot`).
+- Consumer: Other-Games/drawn-expedition (vendored by its
+  `tools/sync-draw-to-3d.js`).
+- Next: multi-view reconstruction (side ∩ top extrusion, convex piece by
+  piece); bevel for profiles.
+
 ## Codex / delegated work
 None in flight. Phase 1 was implemented by Claude directly: Codex was in a
 usage-limit window and the other workers were quarantined.
