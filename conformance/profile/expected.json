@@ -1,0 +1,663 @@
+{
+ "format": "draw-to-3d-profile-expected",
+ "formatVersion": 1,
+ "results": {
+  "rect-body": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 1,
+   "walls": 0,
+   "vertices": 24,
+   "triangles": 12,
+   "properties": {
+    "profileArea": 4.8,
+    "materialVolume": 8.640000000000002,
+    "interiorVolume": 0,
+    "mass": 5184.000000000002,
+    "centerOfMass": [
+     0,
+     0.8999999999999999,
+     0
+    ],
+    "inertiaTensor": [
+     2021.7600000000004,
+     2.398081733190338e-14,
+     0,
+     2.398081733190338e-14,
+     8311.680000000002,
+     0,
+     0,
+     0,
+     7534.080000000002
+    ],
+    "surfaceArea": 28.32,
+    "frontalArea": 2.16
+   }
+  },
+  "tapered-race": {
+   "ok": true,
+   "construction": "shell",
+   "codes": [],
+   "outerPoints": 6,
+   "holes": 0,
+   "pieces": 8,
+   "walls": 6,
+   "vertices": 216,
+   "triangles": 112,
+   "properties": {
+    "profileArea": 2.835,
+    "materialVolume": 0.09056452315775784,
+    "interiorVolume": 4.728935476842242,
+    "mass": 244.52421252594618,
+    "centerOfMass": [
+     0.005467954511320497,
+     0.5091228142000096,
+     0
+    ],
+    "inertiaTensor": [
+     108.54402968712694,
+     14.657548965267585,
+     0,
+     14.657548965267585,
+     547.2762687160803,
+     0,
+     0,
+     0,
+     480.2951591417274
+    ],
+    "surfaceArea": 22.747266994782358,
+    "frontalArea": 1.36
+   }
+  },
+  "asymmetric-l": {
+   "ok": true,
+   "construction": "shell",
+   "codes": [],
+   "outerPoints": 6,
+   "holes": 0,
+   "pieces": 10,
+   "walls": 6,
+   "vertices": 240,
+   "triangles": 120,
+   "properties": {
+    "profileArea": 2.9999999999999996,
+    "materialVolume": 0.05234421600000013,
+    "interiorVolume": 3.547655783999999,
+    "mass": 410.902095600001,
+    "centerOfMass": [
+     1.198213074774115,
+     0.6532334804670648,
+     0
+    ],
+    "inertiaTensor": [
+     225.52803100067555,
+     101.3417020026977,
+     0,
+     101.3417020026977,
+     455.83585809484447,
+     0,
+     0,
+     0,
+     516.0766457683858
+    ],
+    "surfaceArea": 17.52,
+    "frontalArea": 2.16
+   }
+  },
+  "hollow-box": {
+   "ok": true,
+   "construction": "shell",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 6,
+   "walls": 4,
+   "vertices": 144,
+   "triangles": 72,
+   "properties": {
+    "profileArea": 2.4,
+    "materialVolume": 0.04494741599999924,
+    "interiorVolume": 3.7950525840000005,
+    "mass": 352.83721559999407,
+    "centerOfMass": [
+     0.9999999999999984,
+     0.5999999999999941,
+     0
+    ],
+    "inertiaTensor": [
+     200.84891401961266,
+     2.0910805801754496e-13,
+     0,
+     2.0910805801754496e-13,
+     299.95378357512885,
+     0,
+     0,
+     0,
+     255.1058450053693
+    ],
+    "surfaceArea": 15.040000000000003,
+    "frontalArea": 1.92
+   }
+  },
+  "open-container": {
+   "ok": true,
+   "construction": "open",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 5,
+   "walls": 3,
+   "vertices": 120,
+   "triangles": 60,
+   "properties": {
+    "profileArea": 2.4,
+    "materialVolume": 0.035397761999999555,
+    "interiorVolume": 3.804602238,
+    "mass": 277.8724316999965,
+    "centerOfMass": [
+     0.9999999999999973,
+     0.4385356935277397,
+     0
+    ],
+    "inertiaTensor": [
+     150.8791326676037,
+     4.669793697417274e-13,
+     0,
+     4.669793697417274e-13,
+     259.16760613974276,
+     0,
+     0,
+     0,
+     196.0954231621966
+    ],
+    "surfaceArea": 15.040000000000003,
+    "frontalArea": 1.92
+   }
+  },
+  "scoop": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [],
+   "outerPoints": 8,
+   "holes": 0,
+   "pieces": 3,
+   "walls": 0,
+   "vertices": 48,
+   "triangles": 28,
+   "properties": {
+    "profileArea": 0.36799999999999994,
+    "materialVolume": 0.6623999999999999,
+    "interiorVolume": 0,
+    "mass": 5199.839999999999,
+    "centerOfMass": [
+     0.5115217391304347,
+     0.46902173913043477,
+     0
+    ],
+    "inertiaTensor": [
+     2401.6315597826083,
+     288.0539752173914,
+     0,
+     288.0539752173914,
+     2482.1805667826084,
+     0,
+     0,
+     0,
+     2075.898526565217
+    ],
+    "surfaceArea": 13.340041065759106,
+    "frontalArea": 2.16
+   }
+  },
+  "v-wedge": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 1,
+   "walls": 0,
+   "vertices": 24,
+   "triangles": 12,
+   "properties": {
+    "profileArea": 0.44000000000000006,
+    "materialVolume": 0.7920000000000001,
+    "interiorVolume": 0,
+    "mass": 6217.200000000001,
+    "centerOfMass": [
+     0.31212121212121213,
+     0.3151515151515152,
+     0
+    ],
+    "inertiaTensor": [
+     1965.4687272727278,
+     125.48581818181823,
+     0,
+     125.48581818181823,
+     1953.7365454545459,
+     0,
+     0,
+     0,
+     561.9172727272728
+    ],
+    "surfaceArea": 6.213426246292237,
+    "frontalArea": 1.4400000000000002
+   }
+  },
+  "hook": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [],
+   "outerPoints": 8,
+   "holes": 0,
+   "pieces": 3,
+   "walls": 0,
+   "vertices": 48,
+   "triangles": 28,
+   "properties": {
+    "profileArea": 0.18000000000000002,
+    "materialVolume": 0.018000000000000006,
+    "interiorVolume": 0,
+    "mass": 141.30000000000004,
+    "centerOfMass": [
+     0.17222222222222222,
+     0.7111111111111111,
+     0
+    ],
+    "inertiaTensor": [
+     15.329305555555566,
+     -3.968611111111112,
+     0,
+     -3.968611111111112,
+     4.247722222222222,
+     0,
+     0,
+     0,
+     19.341527777777788
+    ],
+    "surfaceArea": 0.7400000000000001,
+    "frontalArea": 0.11000000000000001
+   }
+  },
+  "thin-panel": {
+   "ok": true,
+   "construction": "panel",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 1,
+   "walls": 0,
+   "vertices": 24,
+   "triangles": 12,
+   "properties": {
+    "profileArea": 1.6,
+    "materialVolume": 0.0064,
+    "interiorVolume": 0,
+    "mass": 17.28,
+    "centerOfMass": [
+     1,
+     0.4,
+     0
+    ],
+    "inertiaTensor": [
+     0.9216230400000003,
+     -7.993605777301128e-17,
+     0,
+     -7.993605777301128e-17,
+     5.760023040000002,
+     0,
+     0,
+     0,
+     6.681600000000002
+    ],
+    "surfaceArea": 3.2224000000000004,
+    "frontalArea": 0.0032
+   }
+  },
+  "body-with-holes": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 2,
+   "pieces": 19,
+   "walls": 0,
+   "vertices": 144,
+   "triangles": 100,
+   "properties": {
+    "profileArea": 2.9644678424479993,
+    "materialVolume": 2.9644678424479993,
+    "interiorVolume": 0,
+    "mass": 1778.6807054687995,
+    "centerOfMass": [
+     1.5506782091115348,
+     0.6,
+     0
+    ],
+    "inertiaTensor": [
+     397.31808822551255,
+     -9.079257252053909e-15,
+     0,
+     -9.079257252053909e-15,
+     1573.9801129474508,
+     0,
+     0,
+     0,
+     1674.8514169281634
+    ],
+    "surfaceArea": 18.601803069381766,
+    "frontalArea": 1.2
+   }
+  },
+  "large-bus": {
+   "ok": true,
+   "construction": "shell",
+   "codes": [],
+   "outerPoints": 5,
+   "holes": 0,
+   "pieces": 7,
+   "walls": 5,
+   "vertices": 180,
+   "triangles": 92,
+   "properties": {
+    "profileArea": 37.78,
+    "materialVolume": 0.30308219128853164,
+    "interiorVolume": 94.14691780871146,
+    "mass": 2379.1952016149735,
+    "centerOfMass": [
+     0.02826346996819995,
+     1.955268229689452,
+     0
+    ],
+    "inertiaTensor": [
+     5895.970623222851,
+     220.3422760416249,
+     0,
+     220.3422760416249,
+     37793.99288284939,
+     0,
+     0,
+     0,
+     38750.09496387481
+    ],
+    "surfaceArea": 151.68213207408917,
+    "frontalArea": 8
+   }
+  },
+  "freehand-simplified": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [],
+   "outerPoints": 69,
+   "holes": 0,
+   "pieces": 30,
+   "walls": 0,
+   "vertices": 414,
+   "triangles": 272,
+   "properties": {
+    "profileArea": 2.011288016985,
+    "materialVolume": 2.011288016985,
+    "interiorVolume": 0,
+    "mass": 1206.772810191,
+    "centerOfMass": [
+     -0.00009006428597406902,
+     0.8002497359706421,
+     0
+    ],
+    "inertiaTensor": [
+     293.28159647428134,
+     0.02490649789012836,
+     0,
+     0.02490649789012836,
+     294.2813490678737,
+     0,
+     0,
+     0,
+     386.4341438436551
+    ],
+    "surfaceArea": 9.370948066383962,
+    "frontalArea": 1.633195
+   }
+  },
+  "hole-shell": {
+   "ok": true,
+   "construction": "shell",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 1,
+   "pieces": 16,
+   "walls": 8,
+   "vertices": 384,
+   "triangles": 192,
+   "properties": {
+    "profileArea": 2.3,
+    "materialVolume": 0.07296640000000006,
+    "interiorVolume": 3.1470336,
+    "mass": 572.7862400000005,
+    "centerOfMass": [
+     0.9999999999999999,
+     0.7087664239978948,
+     0
+    ],
+    "inertiaTensor": [
+     279.14718092404496,
+     4.2154227436403754e-13,
+     0,
+     4.2154227436403754e-13,
+     393.488024395092,
+     0,
+     0,
+     0,
+     393.5594804952435
+    ],
+    "surfaceArea": 18.32,
+    "frontalArea": 1.9599999999999997
+   }
+  },
+  "malformed-bowtie": {
+   "ok": false,
+   "construction": "solid",
+   "codes": [
+    "SELF_INTERSECTING"
+   ],
+   "outerPoints": 0,
+   "holes": 0,
+   "pieces": 0,
+   "walls": 0,
+   "vertices": 0,
+   "triangles": 0,
+   "properties": null
+  },
+  "malformed-few": {
+   "ok": false,
+   "construction": "solid",
+   "codes": [
+    "TOO_FEW_POINTS"
+   ],
+   "outerPoints": 0,
+   "holes": 0,
+   "pieces": 0,
+   "walls": 0,
+   "vertices": 0,
+   "triangles": 0,
+   "properties": null
+  },
+  "malformed-duplicates": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 1,
+   "walls": 0,
+   "vertices": 24,
+   "triangles": 12,
+   "properties": {
+    "profileArea": 2,
+    "materialVolume": 2,
+    "interiorVolume": 0,
+    "mass": 1200,
+    "centerOfMass": [
+     1,
+     0.5,
+     0
+    ],
+    "inertiaTensor": [
+     200,
+     0,
+     0,
+     0,
+     500,
+     0,
+     0,
+     0,
+     500
+    ],
+    "surfaceArea": 10,
+    "frontalArea": 1
+   }
+  },
+  "malformed-hole-outside": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [
+    "HOLE_DROPPED"
+   ],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 1,
+   "walls": 0,
+   "vertices": 24,
+   "triangles": 12,
+   "properties": {
+    "profileArea": 1,
+    "materialVolume": 1,
+    "interiorVolume": 0,
+    "mass": 600,
+    "centerOfMass": [
+     0.5,
+     0.5,
+     0
+    ],
+    "inertiaTensor": [
+     100,
+     0,
+     0,
+     0,
+     100,
+     0,
+     0,
+     0,
+     100
+    ],
+    "surfaceArea": 6,
+    "frontalArea": 1
+   }
+  },
+  "malformed-zero-area": {
+   "ok": false,
+   "construction": "solid",
+   "codes": [
+    "TOO_FEW_POINTS"
+   ],
+   "outerPoints": 0,
+   "holes": 0,
+   "pieces": 0,
+   "walls": 0,
+   "vertices": 0,
+   "triangles": 0,
+   "properties": null
+  },
+  "wall-too-thick": {
+   "ok": true,
+   "construction": "solid",
+   "codes": [
+    "WALL_TOO_THICK"
+   ],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 1,
+   "walls": 0,
+   "vertices": 24,
+   "triangles": 12,
+   "properties": {
+    "profileArea": 0.04000000000000001,
+    "materialVolume": 0.04000000000000001,
+    "interiorVolume": 0,
+    "mass": 24.000000000000004,
+    "centerOfMass": [
+     0.1,
+     0.1,
+     0
+    ],
+    "inertiaTensor": [
+     2.0800000000000005,
+     0,
+     0,
+     0,
+     2.0800000000000005,
+     0,
+     0,
+     0,
+     0.1600000000000001
+    ],
+    "surfaceArea": 0.8800000000000001,
+    "frontalArea": 0.2
+   }
+  },
+  "open-no-opening": {
+   "ok": true,
+   "construction": "open",
+   "codes": [
+    "NO_OPENING"
+   ],
+   "outerPoints": 4,
+   "holes": 0,
+   "pieces": 6,
+   "walls": 4,
+   "vertices": 144,
+   "triangles": 72,
+   "properties": {
+    "profileArea": 2,
+    "materialVolume": 0.0950451716450252,
+    "interiorVolume": 1.9049548283549749,
+    "mass": 57.02710298701512,
+    "centerOfMass": [
+     0,
+     0,
+     0
+    ],
+    "inertiaTensor": [
+     23.378513118264927,
+     0,
+     0,
+     0,
+     23.378513118264927,
+     0,
+     0,
+     0,
+     29.70888795174162
+    ],
+    "surfaceArea": 9.65685424949238,
+    "frontalArea": 2
+   }
+  },
+  "bad-depth": {
+   "ok": false,
+   "construction": "solid",
+   "codes": [
+    "INVALID_PARAMETERS"
+   ],
+   "outerPoints": 0,
+   "holes": 0,
+   "pieces": 0,
+   "walls": 0,
+   "vertices": 0,
+   "triangles": 0,
+   "properties": null
+  }
+ }
+}

@@ -17,7 +17,8 @@
     "e2e:perf": "node tests/support/test-lock.mjs -- \"npm run build && playwright test --project=perf --pass-with-no-tests\"",
     "e2e:full": "node tests/support/test-lock.mjs -- \"npm run build && playwright test --pass-with-no-tests\"",
     "e2e:compat": "node tests/support/test-lock.mjs --swiftshader -- \"npm run build && playwright test --project=functional\"",
-    "test:kit": "node --test tests/support/kit.selftest.mjs"
+    "test:kit": "node --test tests/support/kit.selftest.mjs",
+    "test:godot": "node tools/test-godot.mjs"
   },
   "dependencies": {
     "earcut": "^3.0.1",

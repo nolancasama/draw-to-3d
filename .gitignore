@@ -5,3 +5,4 @@ playwright-report/
 .ai/runs/
 *.log
 .tmp/
+godot/.godot/

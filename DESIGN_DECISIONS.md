@@ -122,3 +122,45 @@ multi-view or multipart. The method registry lists only methods that work.
   drawing "seen through", can be inspected.
 - **Playwright pinned to 1.63.0**, the version whose Chromium build is installed
   on this machine. This matches magic-stationery.
+
+## 2026-12-08: Profile solids API and the Godot port (for drawn-expedition 3D)
+
+- **Additive vector API, `buildProfileSolid`** (`src/engine/profile/`, own
+  `PROFILE_FORMAT_VERSION = 1`). It takes a closed outline in metres (+ holes),
+  a depth and a construction type: solid, shell, open, panel. It returns a
+  render mesh, convex collision pieces and construction-aware mass properties.
+  `convert()` and the frozen `types.ts` contract are unchanged, so existing
+  consumers are unaffected.
+  - Why: the vehicle game's editor already produces vector polygons.
+    Rasterizing them only to re-contour would lose precision. The game also
+    needed hollow shells, open containers, compound collision and shell mass,
+    which the raster pipeline didn't have.
+  - Rejected: adding a vector branch inside `convert()`, which would have mixed
+    two input models in one result type.
+- **Construction types.**
+  - shell = mitred wall slabs along every ring plus two side plates.
+  - open = shell minus outer walls whose outward normal is within
+    `openAngleDeg` (45°) of +Y.
+  - panel = solid whose depth is its thickness.
+  - Mass comes from the material pieces, never from enclosed volume.
+  - A wall too thick for the shape falls back to solid with `WALL_TOO_THICK`.
+- **Collision is convex compound by construction.** Ear clipping is followed by
+  Hertel–Mehlhorn merging, and each piece is extruded. Holes and concave
+  cavities stay empty. Mass properties are integrated exactly over those prisms
+  (closed-form polygon moments), and unit tests cross-check them against the
+  existing mesh integrator.
+- **No recentring:** profile coordinates are kept as given, so a host can place
+  many profiles in one frame. (`convert()` still centres its result.)
+- **Godot runtime port, not an embedded JS runtime.** `godot/addons/draw_to_3d/`
+  is a line-for-line GDScript port. Shared fixtures in `conformance/profile`
+  (written by the TS tests) are checked by `npm run test:godot` at 1e-9 relative
+  tolerance; all 21 cases currently match. The TS code uses `sqrt(x*x+y*y)` and
+  explicit products instead of `Math.hypot`/`**`, so both languages do the same
+  float64 arithmetic.
+  - Rejected: a QuickJS/V8 GDExtension, which needs native binaries per
+    platform and breaks single-threaded Web exports.
+  - Rejected: Web-only `JavaScriptBridge`, which doesn't work on desktop.
+  - Rejected: a geometry engine inside the game, which would be a redundant
+    second engine.
+  - Not ported: the raster pipeline. Port it the same way if a Godot game needs
+    freehand pixel input.

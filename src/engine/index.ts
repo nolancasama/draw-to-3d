@@ -11,3 +11,5 @@ export { computeProperties } from './mesh/properties';
 export { serializeProject, parseProject, toEngineData } from './io/project';
 export { buildGallery } from './gallery';
 export type { GalleryItem, GalleryExpectation } from './gallery';
+// Vector profile solids (additive API, own format version).
+export * from './profile';

@@ -22,6 +22,12 @@ Desktop first, but the lab must stay usable at 1366×768. The low-end target is 
 Intel N100 Chromebook with 4 GB of RAM. Report performance figures as measured, and
 name the machine they were measured on.
 
+## Godot port
+
+`godot/addons/draw_to_3d/` mirrors `src/engine/profile/` line for line. Change both together, then regenerate
+fixtures (`UPDATE_CONFORMANCE=1`, from PowerShell: `$env:UPDATE_CONFORMANCE='1'; npx vitest run tests/unit/profile.test.ts`)
+and run `npm run test:godot`. Consumers vendor the folder; never fix a vendored copy.
+
 ## Testing
 
 - Port 4186 (worktree: 4286).
@@ -42,6 +48,8 @@ name the machine they were measured on.
 | `src/engine/worker/` | `tests/e2e/conversion.spec.ts` |
 | `src/adapters/three/` | `tests/e2e/viewport.spec.ts`, `tests/visual/` |
 | `src/lab/` | `tests/e2e/*.spec.ts` |
+| `src/engine/profile/` | `tests/unit/profile.test.ts`, then `npm run test:godot` |
+| `godot/addons/draw_to_3d/` | `npm run test:godot` (conformance against the TS fixtures) |
 
 Shared (run all of Tier 1 plus all unit tests): `src/engine/types.ts`, `settings.ts`,
 `pipeline/`, the build config.

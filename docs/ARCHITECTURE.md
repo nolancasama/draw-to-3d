@@ -195,3 +195,47 @@ New conversion methods register in `methods/registry.ts` and add a member to the
 `MethodSettings` union. Later phases add `components` (multipart) and `collision`
 richer than triangle meshes to `ProjectFile`/`EngineDataFile` with a format version
 bump and a migration in `io/`.
+
+## Profile solids (`engine/profile/`, added 2026-12-08)
+
+`buildProfileSolid(req: ProfileRequest): ProfileResult` builds a solid from a
+vector outline (metres, +Y up, CCW after cleaning) extruded along Z (centred on
+z = 0). Coordinates are not recentred. Pipeline:
+
+1. Clean each ring: drop duplicate, collinear and spike points, then optionally
+   simplify with closed-ring Douglas–Peucker. Simplification is skipped if it
+   would make the ring invalid.
+2. Check the outer ring for crossings (`SELF_INTERSECTING`) and area
+   (`TOO_SMALL`), then orient it CCW. Holes must be simple, inside the outline
+   and disjoint from each other, else `HOLE_DROPPED`. They are oriented CW.
+3. Triangulate by ear clipping, with holes bridged to the nearest visible vertex
+   (bridges reuse indices). Then merge with Hertel–Mehlhorn into convex
+   polygons.
+4. Build prisms. solid/panel: each convex piece through the full depth.
+   shell/open: both side plates are the convex pieces at `wall` thickness, and
+   each edge gets a mitred wall quad (square-ended fallback at very sharp
+   corners) between the plates. open skips the upward-facing outer edges.
+5. Integrate mass properties exactly over the prisms (closed-form polygon
+   moments).
+6. Build the render mesh. solid/panel: caps plus side quads, smoothed across
+   corners flatter than `smoothAngleDeg`. shell/open: every prism, so the
+   cavity is visible.
+
+Diagnostics: `INVALID_PARAMETERS`, `NON_FINITE`, `TOO_FEW_POINTS`, `TOO_SMALL`,
+`SELF_INTERSECTING`, `LIMIT_POINTS`, `LIMIT_PIECES`, `HOLE_DROPPED`,
+`TRIANGULATION_FALLBACK`, `WALL_TOO_THICK`, `NO_OPENING`, `SIMPLIFY_SKIPPED`,
+`WALL_MITER_FALLBACK`, `INTERNAL_ERROR`. Never throws.
+
+### Godot port
+
+`godot/addons/draw_to_3d/`:
+
+- `profile_polygon.gd` and `profile_builder.gd` (`DrawTo3DProfile.build`) are
+  line-for-line ports.
+- `godot_adapter.gd` (`DrawTo3DGodot`) produces an ArrayMesh with its winding
+  flipped for Godot, a ConvexPolygonShape3D per piece, and the COM and
+  inertia diagonal.
+- `godot/project.godot` + `godot/tests/conformance.gd` compare the port against
+  `conformance/profile/expected.json`.
+
+Games vendor the addon folder and don't edit the copy.

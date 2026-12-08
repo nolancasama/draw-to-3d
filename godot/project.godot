@@ -1,0 +1,6 @@
+; Minimal project that hosts the draw_to_3d addon for conformance tests.
+config_version=5
+
+[application]
+config/name="draw-to-3d godot port"
+config/features=PackedStringArray("4.6")
