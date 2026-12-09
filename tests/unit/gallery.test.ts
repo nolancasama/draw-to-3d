@@ -14,6 +14,8 @@ describe('gallery regression', () => {
       }
       if (e.holes !== undefined) expect(r.diagnostics.stats.holes).toBe(e.holes);
       for (const c of e.codes ?? []) expect(codes(r)).toContain(c);
+      if (e.method) expect(r.reconstruction?.usedMethod, JSON.stringify(r.reconstruction?.fallbacks)).toBe(e.method);
+      if (e.hollow !== undefined) expect(r.reconstruction?.capabilities.hollow).toBe(e.hollow);
       if (e.closed) {
         for (const p of r.parts) {
           const v = p.validation;

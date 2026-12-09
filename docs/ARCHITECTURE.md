@@ -1,4 +1,4 @@
-# Architecture (Phase 1)
+# Architecture
 
 The data contract is `src/engine/types.ts` (frozen). This document specifies module
 boundaries, the public API, and the conversion pipeline. Decisions and their reasons
@@ -15,12 +15,19 @@ src/
     raster/               deterministic rasterizer: DrawingDocument -> RasterImage
     pipeline/             mask, repairs, contours, simplify, regions, triangulate
     methods/              one module per conversion method, shared interface
-      extrude.ts
+      extrude.ts          flat extrusion (Phase 1)
+      shared.ts           MeshBuilder, projected UVs, outline-ink measure, EdgeIndex
+      sphere.ts           fitted sphere
+      revolve.ts          ellipsoid and lathe (solid or hollow container)
+      heightfield.ts      bevel and organic inflation (exact distance field + Steiner triangulation)
+      tube.ts             centreline (thinning + longest path) swept with round caps; spine
       registry.ts         method id -> implementation; UI lists only registered methods
     mesh/                 validation, normals, mass properties
     io/                   project + engine-data (de)serialization, format migration hook
     gallery/              debug test drawings as DrawingDocuments (code, not PNGs)
     worker/               worker entry + ConversionClient (latest-wins, timeout, terminate)
+    reconstruct/          category registry (data) + planner: category -> family -> method chain
+  recognition/            vendored Quick, Draw! CNN (magic-stationery) + SketchRecognizer; optional, main thread
   adapters/
     three/                EngineResult -> THREE.Group, materials, disposal, GLB export
   lab/                    laboratory UI (drawing editor, viewport, settings, debug panel)
@@ -49,6 +56,7 @@ applyOp(target: RasterImage, op: DrawOp, assets?): DirtyRect | null   // increme
 
 // Conversion (synchronous, pure, deterministic; never throws on bad drawings)
 convert(req: ConvertRequest): ConversionResult
+reconstruct(req: ReconstructRequest): ConversionResult   // category-aware: picks the method, falls back, explains
 listMethods(): { id: ConversionMethod; label: string }[]
 
 // Geometry utilities usable on any mesh part
@@ -63,6 +71,7 @@ toEngineData(result: ConversionResult): EngineDataFile
 // Async, worker-backed (browser only, in engine/worker/)
 class ConversionClient {
   convert(req): Promise<ConversionResult | { cancelled: true }>  // newer call supersedes older
+  reconstruct(req): Promise<ConversionResult | { cancelled: true }>
   cancel(): void
   dispose(): void
 }
@@ -189,12 +198,41 @@ face group, texture.flipY = false, colorSpace sRGB), `disposeObject(group)` whic
 disposes geometries, materials and textures, and `exportGLB(group): Promise<ArrayBuffer>`.
 Repeated conversions must not grow `renderer.info.memory`.
 
+## Category-aware reconstruction (added 2026-12-09)
+
+- **Methods** (`settings.method.method`): `extrude`, `bevel`, `sphere`, `ellipsoid`,
+  `lathe` (`hollow` makes a container with `capacity`), `inflate` and `tube`. Each
+  implements `ConversionMethodImpl`, with an optional `check()` (returns
+  METHOD_UNSUITABLE) and `singleComponent`. `defaultMethodSettings(id)` and
+  `withMethod(s, id)` build the settings.
+- **Results** (contract version 2): `collision` (sphere, capsule, convex-hull,
+  triangle-mesh), `spines` (tube centreline and radii) and `reconstruction`
+  (`ReconstructionInfo`: source, category, confidence, alternatives,
+  needsConfirmation, family, requested/used method, fallbacks, inferred,
+  capabilities, animationReadiness, registry and classifier versions).
+- **Registry** (`reconstruct/registry.ts`): about 90 categories, each with an id,
+  name, family, Quick, Draw! labels, method params, density, typical size,
+  material and anatomy. `createRegistry(extra)` adds or overrides categories.
+  Families map to method chains, e.g. container = lathe hollow → lathe →
+  inflate → extrude.
+- **Planner** (`reconstruct/planner.ts`): category from the request, else from
+  `recognition` (summed label probabilities at or above `AUTO_CONFIDENCE` 0.5).
+  It tries the chain and retries only on METHOD_UNSUITABLE, LIMIT_TRIANGLES,
+  COMPONENT_FAILED or INTERNAL_ERROR. Manual selection uses the settings as
+  given.
+- **Recognition** (`src/recognition/`) is outside the engine: the host
+  recognizes, then passes `recognition` in. MIN_INK and MIN_SIZE skip scribbles.
+- **Diagnostic codes added:** METHOD_UNSUITABLE, METHOD_FALLBACK,
+  CAPABILITY_LOST, ANATOMY_NOT_AVAILABLE, NEEDS_CONFIRMATION,
+  FEATURES_NOT_REVOLVED, RIM_TRIMMED, SHAPE_CORRECTED, BEVEL_REDUCED. Added
+  repair kind: `method-main-part`.
+
 ## Extension points (not implemented)
 
 New conversion methods register in `methods/registry.ts` and add a member to the
-`MethodSettings` union. Later phases add `components` (multipart) and `collision`
-richer than triangle meshes to `ProjectFile`/`EngineDataFile` with a format version
-bump and a migration in `io/`.
+`MethodSettings` union. Still to come: multipart and anatomy reconstruction
+(`components` in `ProjectFile`/`EngineDataFile` with a format version bump and a
+migration in `io/`), and skinning on top of the tube spine.
 
 ## Profile solids (`engine/profile/`, added 2026-12-08)
 

@@ -1,7 +1,7 @@
 // Timing report over the gallery. Asserts correctness only; timings are printed, never asserted.
 // Run: npm run bench   (Node, single thread; not a browser or Chromebook figure)
 import { expect, test } from 'vitest';
-import { buildGallery, convert, defaultSettings } from '../../src/engine';
+import { buildGallery, convert, defaultSettings, type ConversionSettings } from '../../src/engine';
 import os from 'node:os';
 
 test('gallery conversion timings', () => {
@@ -12,7 +12,7 @@ test('gallery conversion timings', () => {
   const stages = new Map<string, number>();
   for (const quality of ['low', 'medium', 'high'] as const) {
     for (const g of items) {
-      let s = defaultSettings(g.preset, quality);
+      let s: ConversionSettings = defaultSettings(g.preset, quality);
       if (g.configure) s = g.configure(s);
       const runs: number[] = [];
       let r = convert({ drawing: g.document, assets: g.assets, settings: s });

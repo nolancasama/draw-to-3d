@@ -4,6 +4,7 @@
 import type { ConversionResult, ConvertRequest } from '../types';
 import { ENGINE_FORMAT_VERSION } from '../types';
 import type { WorkerJob, WorkerReply } from './conversion.worker';
+import type { ReconstructRequest } from '../reconstruct/planner';
 
 export type ClientOutcome = ConversionResult | { cancelled: true };
 
@@ -34,14 +35,20 @@ export class ConversionClient {
   }
 
   /** Newer calls supersede older ones: the older promise resolves to {cancelled: true}. */
-  convert(request: ConvertRequest): Promise<ClientOutcome> {
+  convert(request: ConvertRequest): Promise<ClientOutcome> { return this.submit(request, false); }
+
+  /** Category-aware reconstruction (planner + fallbacks) in the worker. Shares the latest-wins queue with convert(). */
+  reconstruct(request: ReconstructRequest): Promise<ClientOutcome> { return this.submit(request, true); }
+
+  private submit(request: ConvertRequest, plan: boolean): Promise<ClientOutcome> {
     if (this.disposed) return Promise.resolve({ cancelled: true });
     const jobId = this.nextId++;
     return new Promise<ClientOutcome>((resolve) => {
       const pending: Pending = { jobId, resolve, timer: null, started: 0 };
-      const timeoutMs = Math.max(1, request?.settings?.limits?.timeoutMs ?? 10000);
+      // A plan may try several methods in turn.
+      const timeoutMs = Math.max(1, request?.settings?.limits?.timeoutMs ?? 10000) * (plan ? 2 : 1);
       if (this.queued) this.queued.pending.resolve({ cancelled: true });
-      this.queued = { job: { jobId, request }, pending, timeoutMs };
+      this.queued = { job: { jobId, request, plan }, pending, timeoutMs };
       if (this.running) {
         // let the running job finish briefly; if it doesn't, restart the worker
         if (!this.graceTimer) {

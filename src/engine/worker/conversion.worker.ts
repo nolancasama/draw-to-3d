@@ -1,8 +1,9 @@
 /// <reference lib="webworker" />
 import { convert } from '../convert';
+import { reconstruct, type ReconstructRequest } from '../reconstruct/planner';
 import type { ConversionResult, ConvertRequest } from '../types';
 
-export interface WorkerJob { jobId: number; request: ConvertRequest }
+export interface WorkerJob { jobId: number; request: ConvertRequest; plan?: boolean }
 export interface WorkerReply { jobId: number; result: ConversionResult }
 
 function transferables(r: ConversionResult): Transferable[] {
@@ -13,7 +14,7 @@ function transferables(r: ConversionResult): Transferable[] {
 }
 
 self.onmessage = (e: MessageEvent<WorkerJob>) => {
-  const { jobId, request } = e.data;
-  const result = convert(request);
+  const { jobId, request, plan } = e.data;
+  const result = plan ? reconstruct(request as ReconstructRequest) : convert(request);
   (self as unknown as DedicatedWorkerGlobalScope).postMessage({ jobId, result } satisfies WorkerReply, transferables(result));
 };

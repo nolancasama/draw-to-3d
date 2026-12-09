@@ -1,78 +1,81 @@
 # Current State
 
 ## Status
-Phase 1 is complete: the core conversion engine (flat extrusion) and the testing
-laboratory. Phase 2 (bevel, inflation, rotation) has not started.
+Phase 1 (flat extrusion engine + lab) is complete. Phase 2, category-aware
+reconstruction, landed on 2026-12-09:
+- seven methods;
+- a category registry and planner;
+- optional Quick, Draw! recognition;
+- an expanded gallery.
+
+The lab is deployed to GitHub Pages from `main` by
+`.github/workflows/deploy-pages.yml` (units, then build, then deploy).
+Live: https://nolancasama.github.io/draw-to-3d/
 
 ## What exists
-- `src/engine/`: pure-TS engine with no DOM or Three.js. It contains the
-  deterministic rasterizer for the op-list documents and the raster-first pipeline:
-  mask → repairs → 8-connected components → marching squares → smoothing,
-  simplification with fallback → earcut → extrude. It also covers mesh validation
-  (closed, manifold, winding, orientation, degenerate, NaN), mass properties
-  (volume, mass, centre of mass, inertia, all `Measured<T>`), project and
-  engine-data IO, the debug gallery (23 drawings) and the worker
-  `ConversionClient` (latest call wins, timeout, terminate). The contract is
-  `src/engine/types.ts`.
-- `src/adapters/three/`: builds a `THREE.Group` from the result, handles disposal
-  and exports GLB.
-- `src/lab/` + `src/main.ts`: three-panel lab.
-  - Drawing tools: brush, eraser, line, rect, ellipse, polygon, fill, colour,
-    width, grid, snap, mirror, layers, undo/redo, PNG/JPEG import.
-  - Viewport: perspective/orthographic, 6 views, texture/solid/wire/collision
-    modes, COM marker, normals, bounds, light.
-  - Settings tab, with only the relevant settings shown.
-  - Results tab: diagnostics, properties, repairs.
-  - Debug tab: gallery runner, 2D stage overlays, stage timings, stats.
-  - New, Open, Save project; Export GLB; Export engine data.
+- `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
+  `src/engine/types.ts`, contract version 2.
+  - Raster-first pipeline: mask → repairs → components → contours → simplify →
+    earcut → method build.
+  - Methods (`methods/`): extrude, bevel, sphere, ellipsoid, lathe (solid or
+    hollow container with capacity), inflate, tube (with spine).
+  - Results carry `collision` (sphere/capsule/convex hulls/triangle mesh),
+    `spines` and `reconstruction`.
+  - `reconstruct/`: registry of about 90 categories → 8 families → method
+    chains. `reconstruct(req)` picks the method, falls back, and explains why.
+  - Mesh validation, mass properties, project/engine-data IO, a gallery of
+    about 140 items (including 50 real Quick, Draw! drawings), and the worker
+    client (`convert` and `reconstruct`).
+- `src/engine/profile/` + `godot/addons/draw_to_3d/`: vector profile solids and
+  their GDScript port (21/21 conformance). Unchanged by Phase 2. Consumer:
+  Other-Games/drawn-expedition.
+- `src/recognition/`: vendored magic-stationery sketch CNN (138 labels), with
+  the model at `public/models/sketch-model.bin`. Runs on the main thread in the
+  lab and is optional.
+- `src/adapters/three/`, `src/lab/`, `src/main.ts`: the lab.
+  - "What is it?" panel: Automatic or Manual method, object picker,
+    recognition chips, Compare methods, Fine-tune.
+  - Viewport shows collision shapes and spines.
+- `tools/calibrate-recognition.ts`: recognition calibration on held-out Quick,
+  Draw! data. Results are in DESIGN_DECISIONS (2026-12-09).
 
-## Tests (2026-12-06, NolanPC)
-- `npm test`: 72 unit tests pass (Node, run from PowerShell).
-- `npm run e2e`: 19 functional specs pass on a hardware GPU (GTX 1080, ANGLE
-  D3D11), including all 8 Phase 1 demonstrations.
-- `npm run e2e:visual`: writes evidence to `test-results/evidence/`. Reviewed by
-  Claude on 2026-12-06.
-- `npm run e2e:perf`: viewport 120 FPS. Worker round trip, from request to the
-  model on screen, is 65–127 ms per gallery item. These are desktop figures, not
-  Chromebook figures.
-- `npm run bench`: per-stage Node timings at low, medium and high quality. Medium
-  takes 34–90 ms of engine time per 600 px drawing on an i7-6700K.
+## Tests (2026-12-09, NolanPC)
+- `npm run test:engine`: 184 unit tests pass (run vitest from PowerShell). They
+  include model parity with PyTorch, registry labels, the planner, and every
+  gallery item through its intended method.
+- `npm run e2e`: 25 functional specs pass on a hardware GPU (GTX 1080, ANGLE
+  D3D11), including 6 reconstruction specs.
+- `tests/visual/reconstruction.spec.ts`: evidence for 20 reconstruction items,
+  plus collision, wireframe and compare views. Reviewed by Claude on
+  2026-12-09. Fixed after that review:
+  - outline ink smearing over curved sides;
+  - mug-handle flanges;
+  - pole and tip ink dots;
+  - a perspective cup reduced to a sliver;
+  - gallery data (clipped spiral, faceted egg).
+- Node engine time is about 40–160 ms per reconstruction item (i7-6700K).
 
 ## Known issues / limits
-- No Chromebook (N100) measurement yet. Expect roughly 2× the desktop time. The
-  simple-shape target (<100 ms) is not met for a full round trip even on desktop.
-  Cost is dominated by per-pixel stages (rasterize, repairs, components, texture),
-  not geometry.
-- Imported images keep their own anti-aliased fringe on the front edge. This is a
-  faint light outline, faithful to the image.
-- Phase 1 collision geometry is the visual triangle mesh, with a convexity flag.
-- The selection/move/resize/rotate tools and assisted symmetry correction are
-  deferred (see DESIGN_DECISIONS).
-- The main bundle is 620 kB (Three.js); it is not code-split.
+- Small residual ink specks where a lathe profile turns sharply (vase
+  neck/shoulder corner).
+- Faint facet bands on gallery items drawn as coarse polygons (bowl).
+- Recognition: top-1 accuracy 78% on held-out drawings. Below 0.5 confidence
+  the result asks for confirmation.
+- Some real cups are perspective drawings that don't revolve. They fall back to
+  inflation, with METHOD_FALLBACK and CAPABILITY_LOST.
+- Deferred: multipart/anatomy reconstruction, skinning and the full
+  Draw-to-Life contract, a Godot port of the new methods, and N100 Chromebook
+  measurement.
+- Main bundle about 620 kB (Three.js), not code-split.
 
 ## Next steps
-1. Measure on a real N100 Chromebook (`npm run e2e:perf` + `npm run bench`).
-   Then optimize:
-   - send the cached raster instead of the document;
-   - skip debug stages unless the Debug tab is open;
-   - downscale the texture at low quality;
-   - fuse the per-pixel passes.
-2. Phase 1b: selection and transform tools for vector ops.
-3. Phase 2: beveled extrusion, then genuine inflation (distance-field height plus
-   a constrained interior triangulation), then rotational modelling. Each is a new
-   `methods/*` module plus a `MethodSettings` member.
-
-## Profile solids + Godot port (2026-12-08)
-- `src/engine/profile/` `buildProfileSolid`: a vector outline becomes a
-  mesh, convex collision pieces and mass properties. Constructions: solid,
-  shell, open, panel.
-- `godot/addons/draw_to_3d/` is the GDScript port. It matches the TS output
-  on 21/21 conformance cases (`npm run test:godot`).
-- Consumer: Other-Games/drawn-expedition (vendored by its
-  `tools/sync-draw-to-3d.js`).
-- Next: multi-view reconstruction (side ∩ top extrusion, convex piece by
-  piece); bevel for profiles.
+1. Measure on a real N100 Chromebook (`npm run e2e:perf`, `npm run bench`), then
+   optimize the per-pixel stages (see DESIGN_DECISIONS 2026-12-06).
+2. Multipart reconstruction (separate parts that keep their own families), then
+   anatomy templates driven by the registry's `anatomy` field.
+3. Port the volumetric methods to GDScript if a Godot game needs them.
+4. Phase 1b: selection and transform tools for vector ops.
 
 ## Codex / delegated work
-None in flight. Phase 1 was implemented by Claude directly: Codex was in a
-usage-limit window and the other workers were quarantined.
+None in flight. Phase 2 was implemented by Claude directly, at the user's
+request ("no codex this time").

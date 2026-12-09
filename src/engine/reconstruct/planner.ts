@@ -1,0 +1,179 @@
+// reconstruct(): category-aware method selection on top of convert().
+// Recognition (optional) -> category -> family -> ordered method chain -> first method that works.
+// Every fallback is recorded with its reason; a fallback never claims a capability it lacks.
+import { convert } from '../convert';
+import { defaultMethodSettings } from '../settings';
+import type {
+  ConversionMethod, ConversionResult, ConversionSettings, ConvertRequest, Diagnostic, MethodSettings,
+  RecognitionResult, ReconstructionInfo,
+} from '../types';
+import {
+  categoryForLabel, createRegistry, FAMILIES, REGISTRY_VERSION,
+  type CategoryDefinition, type CategoryRegistry, type FamilyDefinition, type MethodStep,
+} from './registry';
+
+/** Recognition confidence at or above which the category is used without asking (see DESIGN_DECISIONS). */
+export const AUTO_CONFIDENCE = 0.5;
+
+export interface ReconstructRequest extends ConvertRequest {
+  /** Category chosen by the host or the player (skips recognition). */
+  category?: string | null;
+  /** A classifier's result, used when no category is given. */
+  recognition?: RecognitionResult | null;
+  /** 'manual' converts with settings.method exactly as given. Default 'auto'. */
+  selection?: 'auto' | 'manual';
+  /** Extra or overriding category definitions (plain data, so it can cross a worker boundary). */
+  categories?: CategoryDefinition[];
+  /** Confidence needed to act on recognition without confirmation. */
+  autoThreshold?: number;
+}
+
+/** Errors that mean "this method can't represent the drawing": try the next one. Others stop. */
+const RETRYABLE = new Set(['METHOD_UNSUITABLE', 'LIMIT_TRIANGLES', 'COMPONENT_FAILED', 'INTERNAL_ERROR']);
+
+const METHOD_LABEL: Record<ConversionMethod, string> = {
+  extrude: 'flat extrusion', bevel: 'beveled extrusion', inflate: 'organic inflation', sphere: 'sphere',
+  ellipsoid: 'ellipsoid', lathe: 'rotational solid', tube: 'curved tube',
+};
+
+export interface CategoryScore { category: CategoryDefinition; p: number }
+
+/** Sums classifier probabilities per category (several labels may mean one category), best first. */
+export function scoreCategories(rec: RecognitionResult, reg: CategoryRegistry): CategoryScore[] {
+  const m = new Map<string, CategoryScore>();
+  for (const r of rec.ranked) {
+    const cat = categoryForLabel(reg, r.label);
+    if (!cat) continue;
+    const e = m.get(cat.id);
+    if (e) e.p += r.p; else m.set(cat.id, { category: cat, p: r.p });
+  }
+  return [...m.values()].sort((a, b) => b.p - a.p || a.category.id.localeCompare(b.category.id));
+}
+
+/** Method settings for one step: defaults, then the step's params, then the category's params. */
+export function stepSettings(base: ConversionSettings, step: MethodStep, cat: CategoryDefinition | null): ConversionSettings {
+  const m = { ...defaultMethodSettings(step.method), backFace: base.method.backFace, backColor: base.method.backColor } as Record<string, unknown>;
+  for (const src of [cat?.params, step.params]) {
+    if (!src) continue;
+    for (const [k, v] of Object.entries(src)) if (k !== 'method' && k in m && typeof m[k] === typeof v) m[k] = v;
+  }
+  return { ...base, method: m as unknown as MethodSettings };
+}
+
+function inferredFor(r: ConversionResult, s: ConversionSettings): string[] {
+  const out: string[] = [];
+  const m = s.method;
+  switch (m.method) {
+    case 'extrude': out.push(`Depth is a uniform ${(m.depth * 100).toFixed(1)} cm thickness.`); break;
+    case 'bevel': out.push(`Depth is a uniform ${(m.depth * 100).toFixed(1)} cm thickness with rounded edges.`); break;
+    case 'sphere': out.push('Depth equals the drawn width: a sphere is round in every direction.'); break;
+    case 'ellipsoid': out.push(`Depth inferred from the drawn width by rotational symmetry (depth ${m.depthRatio}× width).`); break;
+    case 'lathe':
+      out.push(`Depth inferred by rotational symmetry about the ${m.axis === 'principal' ? 'long' : m.axis} axis.`);
+      if (m.hollow && r.parts.some((p) => p.capacity !== undefined)) out.push(`The cavity, opening and ${(m.wallThickness * 100).toFixed(1)} cm walls are inferred.`);
+      break;
+    case 'inflate': out.push('Thickness inferred from the distance to the outline: thick inside, thin at the edge.'); break;
+    case 'tube': out.push('The centre line and the round cross-section are inferred from the drawn width.'); break;
+  }
+  if (m.backFace === 'through') out.push('The back shows the drawing seen through; hidden sides were not drawn.');
+  if (r.diagnostics.repairs.some((x) => x.kind === 'fill-enclosed')) out.push('Empty areas inside the outline were filled to make a solid.');
+  return out;
+}
+
+export function reconstruct(req: ReconstructRequest): ConversionResult {
+  const reg = createRegistry(req.categories ?? []);
+  const base = req.settings;
+  const selection = req.selection ?? 'auto';
+  const threshold = req.autoThreshold ?? AUTO_CONFIDENCE;
+  const classifier = req.recognition?.classifier ?? null;
+
+  let category: CategoryDefinition | null = null;
+  let confidence: number | null = null;
+  let source: ReconstructionInfo['source'] = 'manual';
+  let alternatives: ReconstructionInfo['alternatives'] = [];
+  let needsConfirmation = false;
+
+  if (selection === 'auto') {
+    if (req.category) {
+      category = reg.categories.get(req.category) ?? null;
+      if (category) { source = 'external'; confidence = 1; } else source = 'unrecognized';
+    } else if (req.recognition && req.recognition.ranked.length) {
+      const scores = scoreCategories(req.recognition, reg);
+      alternatives = scores.slice(0, 6).map((x) => ({ category: x.category.id, name: x.category.name, p: x.p }));
+      if (scores.length && scores[0].p >= threshold) {
+        category = scores[0].category; confidence = scores[0].p; source = 'recognized';
+        alternatives = alternatives.slice(1);
+      } else {
+        source = 'unrecognized'; needsConfirmation = true;
+        confidence = scores.length ? scores[0].p : 0;
+      }
+    } else source = 'unrecognized';
+  }
+
+  const family: FamilyDefinition | null = category ? FAMILIES[category.family] : null;
+  const chain: MethodStep[] = family ? family.chain : [{ method: base.method.method }];
+  const fallbacks: ReconstructionInfo['fallbacks'] = [];
+  const extraMessages: Diagnostic[] = [];
+
+  let result: ConversionResult | null = null;
+  let usedSettings = base;
+  for (let i = 0; i < chain.length; i++) {
+    let s = family ? stepSettings(base, chain[i], category) : base;
+    if (family && category) {
+      if (family.fillOutline && base.preset !== 'faithful') s = { ...s, repairs: { ...s.repairs, fillEnclosedRegions: true } };
+      if (category.densityKgPerM3) s = { ...s, material: { ...s.material, densityKgPerM3: category.densityKgPerM3 } };
+    }
+    const r = convert({ drawing: req.drawing, assets: req.assets, settings: s, debug: req.debug });
+    const blocking = r.diagnostics.messages.find((m) => m.severity === 'error');
+    if (r.ok || i === chain.length - 1 || !blocking || !RETRYABLE.has(blocking.code)) { result = r; usedSettings = s; break; }
+    fallbacks.push({ method: chain[i].method, reason: blocking.message });
+  }
+  const r = result!;
+  const requested = chain[0].method;
+  const used = usedSettings.method.method;
+  const hollow = r.parts.some((p) => p.capacity !== undefined);
+  const capacity = hollow ? r.parts.reduce((a, p) => a + (p.capacity ?? 0), 0) : null;
+  const spine = !!r.spines?.length;
+
+  if (fallbacks.length && r.ok) {
+    extraMessages.push({ severity: 'warning', code: 'METHOD_FALLBACK',
+      message: `${category ? `${category.name}: ` : ''}used ${METHOD_LABEL[used]} instead of ${METHOD_LABEL[requested]}${fallbacks.length > 1 ? ` (after ${fallbacks.length} attempts)` : ''}. ${fallbacks[0].reason}` });
+  }
+  if (family?.capability === 'hollow' && r.ok && !hollow) {
+    extraMessages.push({ severity: 'warning', code: 'CAPABILITY_LOST',
+      message: `This ${category!.name.toLowerCase()} is solid: a hollow container could not be built, so it cannot hold other objects.` });
+  }
+  if (family?.capability === 'spine' && r.ok && !spine) {
+    extraMessages.push({ severity: 'info', code: 'CAPABILITY_LOST', message: 'No centre line was produced, so this body has no spine for animation.' });
+  }
+  if (category?.anatomy && r.ok) {
+    extraMessages.push({ severity: 'info', code: 'ANATOMY_NOT_AVAILABLE',
+      message: `Anatomical (${category.anatomy}) reconstruction is not implemented yet: the ${category.name.toLowerCase()} is one rounded body with no limbs or skeleton.` });
+  }
+  if (needsConfirmation) {
+    extraMessages.push({ severity: 'info', code: 'NEEDS_CONFIRMATION',
+      message: alternatives.length
+        ? `Not sure what this is (best guess: ${alternatives[0].name}, ${Math.round(alternatives[0].p * 100)}%). Used ${METHOD_LABEL[used]}; pick what it is to get a better shape.`
+        : `This drawing was not recognised. Used ${METHOD_LABEL[used]}; pick what it is to get a better shape.` });
+  }
+  r.diagnostics.messages.unshift(...extraMessages);
+
+  r.reconstruction = {
+    source, category: category?.id ?? null, categoryName: category?.name ?? null, confidence, alternatives, needsConfirmation,
+    family: family?.id ?? null, requestedMethod: requested, usedMethod: used, fallbacks,
+    inferred: r.ok ? inferredFor(r, usedSettings) : [],
+    capabilities: { hollow, capacityM3: capacity, spine, articulated: false },
+    animationReadiness: spine ? 'spine' : 'static',
+    registryVersion: REGISTRY_VERSION, classifier,
+  };
+  return r;
+}
+
+/** The settings reconstruct() actually used (handy for "switch to manual with this method"). */
+export function settingsFor(base: ConversionSettings, method: ConversionMethod, categoryId: string | null, extra: CategoryDefinition[] = []): ConversionSettings {
+  const reg = createRegistry(extra);
+  const cat = categoryId ? reg.categories.get(categoryId) ?? null : null;
+  const fam = cat ? FAMILIES[cat.family] : null;
+  const step = fam?.chain.find((s) => s.method === method) ?? { method };
+  return stepSettings(base, step, cat);
+}

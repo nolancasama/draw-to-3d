@@ -164,3 +164,97 @@ multi-view or multipart. The method registry lists only methods that work.
     second engine.
   - Not ported: the raster pipeline. Port it the same way if a Godot game needs
     freehand pixel input.
+
+## 2026-12-09 — Category-aware reconstruction (plan review and implementation)
+
+The "Category-Aware 3D Reconstruction Upgrade" plan was reviewed before it was
+built. It was accepted with changes. Claude implemented it directly; the user
+asked for no Codex.
+
+**Accepted.**
+- Recognition is optional and only advises.
+- A data-only category registry.
+- A planner with ordered fallbacks and honest diagnostics.
+- Families: sphere, ellipsoid, bevel, rotational (lathe), hollow container,
+  organic inflation and tube.
+- An expanded gallery that includes real player drawings.
+
+**Modified.**
+- **Recognition reuses the magic-stationery Quick, Draw! CNN** (138 labels, int8,
+  414 KB) rather than training a new model.
+  - It is vendored as `src/recognition/` with a provenance header (from
+    commit 30c7ac2), plus `public/models/sketch-model.bin`.
+  - A parity test checks the vendored forward pass against the PyTorch
+    reference logits, and a registry test checks that every registry label
+    exists in the model.
+- **Confidence threshold `AUTO_CONFIDENCE = 0.5`, calibrated on held-out real
+  drawings.** `tools/calibrate-recognition.ts` measured 9,120 Quick, Draw!
+  drawings across the 76 registry labels:
+
+  | Threshold | Auto-accepted | Correct | Wrong category | Wrong family |
+  |---|---|---|---|---|
+  | 0.5 | 77.6% | 88.5% | 9.0% | 2.9% |
+  | 0.6 | 71.7% | 91.0% | 6.5% | 2.1% |
+  | 0.8 | 58.3% | 95.1% | 2.8% | 1.0% |
+
+  Top-1 accuracy is 78.3%. 0.5 was kept because a wrong category usually still
+  has the right family (2.9% wrong family), and the alternatives are offered as
+  one-click chips. Below the threshold the result is flagged
+  NEEDS_CONFIRMATION, not guessed.
+- **Texture is projected orthographically front/back for every volumetric
+  family**, not spherically or cylindrically: the drawing is only ever seen from
+  the front.
+  - Rejected: spherical/cylindrical UVs, which invent a back that was never
+    drawn and distort what was drawn.
+- **Outline ink is skipped on volumetric surfaces.**
+  - Each part measures its drawn outline width: walking inward from evenly
+    spaced points on the outline, the depth at which the colour changes. The
+    result is the median of the samples that find a change, and it counts only
+    if at least 30% of the edge has an outline.
+  - UVs are sampled that far inside: radially (sphere), across the wall with a
+    slope correction (lathe), back from the axis ends and tube tips, and with a
+    smooth `w + d/2` remap within `2w` of the edge (height fields).
+  - Why: on round surfaces the band next to the silhouette is seen edge-on, so
+    a 6 px outline stretched into a wide black stripe (seen in renders of the
+    bottle, cup and mug). The silhouette itself now shows the outline.
+- **"Fidelity modes" are the existing Assisted/Faithful cleanup plus
+  Auto/Manual method choice.** The ellipsoid `fitted` profile covers
+  "stylized".
+- **Contract version is 2.** `ConversionResult` gained `collision`, `spines` and
+  `reconstruction`, which are carried into engine data. `defaultSettings()` still
+  returns `method: ExtrudeSettings` for existing callers.
+
+**Deferred** (no placeholders, apart from registry metadata):
+- **Multipart and anatomy reconstruction.** Categories carry `anatomy` metadata,
+  and the planner reports ANATOMY_NOT_AVAILABLE.
+- **Skinning and the full Draw-to-Life contract.** Only the tube spine and
+  `animationReadiness: 'static' | 'spine'` are implemented.
+- **A Godot port of the new methods.** The profile-solid port is unchanged.
+- **N100 Chromebook measurement.**
+
+**Shape rules.**
+- **Sphere acceptance.**
+  - Circularity ≥ 0.55 and aspect ≤ 1.5. These are looser than first planned,
+    because real player balls are rough.
+  - Below 0.85 circularity, SHAPE_CORRECTED says the outline was rounded.
+- **Lathe axis.**
+  - The axis is the median midline of the narrowest 30% of rows, ignoring tips
+    under 25% of the width, weighted by length along the axis. A handle or
+    spout only widens rows, so it cannot move the axis.
+  - Each row blends from the average of both sides (≤ 5% asymmetry) to the near
+    side's radius (≥ 20%). The earlier hard 50% cut-off left the rows where a
+    handle joins the body as flanges.
+- **Revolved shapes must keep at least half the drawing**
+  (`MIN_REVOLVED_FRACTION = 0.5`). Otherwise ellipsoid and lathe report
+  METHOD_UNSUITABLE and the planner falls back. A perspective Quick, Draw! cup
+  kept only 44% as a sliver, and it now becomes an inflated cup. Smaller losses
+  (a mug handle, 20%) build and report FEATURES_NOT_REVOLVED.
+- **Hollow containers.**
+  - A rim drawn in perspective that closes over the opening is trimmed at the
+    widest point near the top (RIM_TRIMMED).
+  - The wall is offset by `wall·sqrt(1+slope²)`.
+  - Capacity is the sum of the inner frustums.
+  - Collision is a base hull plus 6×12 wall hulls, so the cavity stays open.
+- **Single-object methods** (sphere, ellipsoid, lathe, tube) use the main part
+  when it is at least 80% of the area. Small marks that are dropped are
+  disclosed as a `method-main-part` repair. Otherwise METHOD_UNSUITABLE.

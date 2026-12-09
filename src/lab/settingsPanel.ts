@@ -1,4 +1,4 @@
-import { applyQuality, defaultSettings, listMethods, type ConversionSettings, type QualityPreset } from '../engine';
+import { applyQuality, createRegistry, defaultSettings, FAMILIES, listMethods, withMethod, type ConversionMethod, type ConversionSettings, type QualityPreset } from '../engine';
 import { hexToRgba, rgbaToHex, type LabState } from './state';
 
 type S = ConversionSettings;
@@ -14,23 +14,79 @@ interface Section { id: string; title: string; fields: Field[]; reset: (s: S, d:
 
 const DENSITIES: [string, number][] = [['Foam', 50], ['Wood (pine)', 500], ['Wood (oak)', 700], ['Water', 1000], ['Plastic (ABS)', 1050], ['Aluminium', 2700], ['Steel', 7850]];
 
+const M = (s: S) => s.method as unknown as Record<string, any>;
+const is = (...ids: ConversionMethod[]) => (s: S) => ids.includes(s.method.method);
+const AXES: [string, string][] = [['vertical', 'Vertical'], ['horizontal', 'Horizontal'], ['principal', 'Long axis of the drawing']];
+
 function sections(state: LabState): Section[] {
   const docW = () => state.doc.width;
+  const manual = () => state.recon.selection === 'manual';
+  const scale: RangeField = { kind: 'range', key: 'scale', label: 'Canvas width in the world', min: 0.1, max: 5, step: 0.05, get: (s) => s.metersPerPixel * docW(), set: (s, v) => { s.metersPerPixel = v / docW(); }, fmt: (v) => `${v.toFixed(2)} m`, hint: 'Sets the real-world size of the drawing.' };
+  const resetMethod = (s: S, d: S) => { const keep = s.method.method; s.method = withMethod(d, keep).method; s.metersPerPixel = d.metersPerPixel; };
+  const seg = (key: string, label: string, min: number, max: number, step = 2): RangeField => ({ kind: 'range', key, label, min, max, step, get: (s) => M(s)[key], set: (s, v) => { M(s)[key] = v; }, fmt: (v) => String(v) });
+  const ratio = (key: string, label: string, hint?: string): RangeField => ({ kind: 'range', key, label, min: 0.1, max: 2, step: 0.05, get: (s) => M(s)[key], set: (s, v) => { M(s)[key] = v; }, fmt: (v) => `${v.toFixed(2)}×`, hint });
   return [
     {
-      id: 'shape', title: 'Shape: flat extrusion', show: (s) => s.method.method === 'extrude',
-      reset: (s, d) => { s.method.depth = d.method.depth; s.metersPerPixel = d.metersPerPixel; },
+      id: 'shape', title: 'Shape: flat extrusion', show: (s) => manual() && s.method.method === 'extrude', reset: resetMethod,
       fields: [
-        { kind: 'range', key: 'depth', label: 'Thickness', min: 0.005, max: 0.5, step: 0.005, get: (s) => s.method.depth, set: (s, v) => { s.method.depth = v; }, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
-        { kind: 'range', key: 'scale', label: 'Canvas width in the world', min: 0.1, max: 5, step: 0.05, get: (s) => s.metersPerPixel * docW(), set: (s, v) => { s.metersPerPixel = v / docW(); }, fmt: (v) => `${v.toFixed(2)} m`, hint: 'Sets the real-world size of the drawing.' },
+        { kind: 'range', key: 'depth', label: 'Thickness', min: 0.005, max: 0.5, step: 0.005, get: (s) => M(s).depth, set: (s, v) => { M(s).depth = v; }, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
+        scale,
       ],
     },
     {
-      id: 'colours', title: 'Colours on hidden sides',
-      reset: (s, d) => { s.method = { ...s.method, sideColoring: d.method.sideColoring, sideColor: d.method.sideColor, backFace: d.method.backFace, backColor: d.method.backColor }; },
+      id: 'shape-bevel', title: 'Shape: beveled extrusion', show: (s) => manual() && s.method.method === 'bevel', reset: resetMethod,
       fields: [
-        { kind: 'select', key: 'sideColoring', label: 'Sides', options: [['edge-sample', 'Colour at the edge'], ['solid', 'One colour']], get: (s) => s.method.sideColoring, set: (s, v) => { s.method.sideColoring = v as S['method']['sideColoring']; } },
-        { kind: 'color', key: 'sideColor', label: 'Side colour', get: (s) => rgbaToHex(s.method.sideColor), set: (s, v) => { s.method.sideColor = hexToRgba(v); }, show: (s) => s.method.sideColoring === 'solid' },
+        { kind: 'range', key: 'depth', label: 'Thickness', min: 0.005, max: 0.5, step: 0.005, get: (s) => M(s).depth, set: (s, v) => { M(s).depth = v; }, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
+        { kind: 'range', key: 'bevelSize', label: 'Bevel size', min: 0.001, max: 0.1, step: 0.001, get: (s) => M(s).bevelSize, set: (s, v) => { M(s).bevelSize = v; }, fmt: (v) => `${(v * 100).toFixed(1)} cm`, hint: 'Never more than half the thickness; narrow parts get less.' },
+        seg('bevelSegments', 'Bevel steps', 1, 8, 1),
+        scale,
+      ],
+    },
+    {
+      id: 'shape-sphere', title: 'Shape: sphere', show: (s) => manual() && s.method.method === 'sphere', reset: resetMethod,
+      note: 'A perfect sphere with the outline\'s average radius. Needs a roundish outline.',
+      fields: [seg('segments', 'Segments', 16, 128, 4), scale],
+    },
+    {
+      id: 'shape-ellipsoid', title: 'Shape: ellipsoid / egg', show: (s) => manual() && s.method.method === 'ellipsoid', reset: resetMethod,
+      fields: [
+        { kind: 'select', key: 'profile', label: 'Profile', options: [['drawn', 'Follow the drawing'], ['fitted', 'Perfect ellipse (stylized)']], get: (s) => M(s).profile, set: (s, v) => { M(s).profile = v; } },
+        { kind: 'select', key: 'axis', label: 'Axis', options: AXES, get: (s) => M(s).axis, set: (s, v) => { M(s).axis = v; } },
+        ratio('depthRatio', 'Depth', 'Depth of the cross-section relative to its drawn width (1 = round).'),
+        seg('segments', 'Segments', 16, 128, 4), scale,
+      ],
+    },
+    {
+      id: 'shape-lathe', title: 'Shape: rotational', show: (s) => manual() && s.method.method === 'lathe', reset: resetMethod,
+      fields: [
+        { kind: 'select', key: 'axis', label: 'Axis', options: AXES, get: (s) => M(s).axis, set: (s, v) => { M(s).axis = v; } },
+        { kind: 'check', key: 'hollow', label: 'Hollow container (cup, bowl)', get: (s) => M(s).hollow, set: (s, v) => { M(s).hollow = v; } },
+        { kind: 'range', key: 'wall', label: 'Wall thickness', min: 0.002, max: 0.05, step: 0.001, get: (s) => M(s).wallThickness, set: (s, v) => { M(s).wallThickness = v; }, fmt: (v) => `${(v * 1000).toFixed(0)} mm`, show: (s) => !!M(s).hollow },
+        { kind: 'select', key: 'openEnd', label: 'Opening', options: [['top', 'Top'], ['bottom', 'Bottom']], get: (s) => M(s).openEnd, set: (s, v) => { M(s).openEnd = v; }, show: (s) => !!M(s).hollow },
+        ratio('depthRatio', 'Depth', '1 = round. A container is only truly hollow when round.'),
+        seg('segments', 'Segments', 16, 128, 4), scale,
+      ],
+    },
+    {
+      id: 'shape-inflate', title: 'Shape: organic inflation', show: (s) => manual() && s.method.method === 'inflate', reset: resetMethod,
+      note: 'Thick in the middle, thin at the edge. Works on any outline.',
+      fields: [
+        ratio('thickness', 'Thickness', 'At the widest point, relative to the widest width (1 = as thick as wide).'),
+        { kind: 'range', key: 'roundness', label: 'Roundness', min: 0, max: 1, step: 0.05, get: (s) => M(s).roundness, set: (s, v) => { M(s).roundness = v; }, fmt: (v) => v.toFixed(2), hint: '1 = round edges, 0 = pointed (cone) edges.' },
+        seg('resolution', 'Detail', 12, 120, 4), scale,
+      ],
+    },
+    {
+      id: 'shape-tube', title: 'Shape: curved tube', show: (s) => manual() && s.method.method === 'tube', reset: resetMethod,
+      note: 'Follows the centre line of long, thin drawings (snake, worm, rope).',
+      fields: [ratio('depthRatio', 'Depth', '1 = round cross-section.'), seg('segments', 'Segments', 8, 48, 2), scale],
+    },
+    {
+      id: 'colours', title: 'Colours on hidden sides', show: () => manual(),
+      reset: (s, d) => { Object.assign(M(s), { sideColor: M(d).sideColor, sideColoring: M(d).sideColoring, backFace: d.method.backFace, backColor: d.method.backColor }); },
+      fields: [
+        { kind: 'select', key: 'sideColoring', label: 'Sides', options: [['edge-sample', 'Colour at the edge'], ['solid', 'One colour']], get: (s) => M(s).sideColoring, set: (s, v) => { M(s).sideColoring = v; }, show: is('extrude', 'bevel') },
+        { kind: 'color', key: 'sideColor', label: 'Side colour', get: (s) => rgbaToHex(M(s).sideColor), set: (s, v) => { M(s).sideColor = hexToRgba(v); }, show: (s) => is('extrude', 'bevel')(s) && M(s).sideColoring === 'solid' },
         { kind: 'select', key: 'backFace', label: 'Back', options: [['through', 'Drawing seen through'], ['solid', 'One colour']], get: (s) => s.method.backFace, set: (s, v) => { s.method.backFace = v as S['method']['backFace']; } },
         { kind: 'color', key: 'backColor', label: 'Back colour', get: (s) => rgbaToHex(s.method.backColor), set: (s, v) => { s.method.backColor = hexToRgba(v); }, show: (s) => s.method.backFace === 'solid' },
       ],
@@ -93,14 +149,119 @@ const PRESET_TEXT: Record<string, string> = {
   custom: 'Custom: you have changed preset values.',
 };
 
+export interface ObjectHooks {
+  /** The player picked (or cleared) what the drawing is. */
+  pickCategory: (id: string | null) => void;
+  compare: () => void;
+  /** Switch to manual with the settings the automatic result used. */
+  fineTune: () => void;
+}
+
+const REGISTRY = createRegistry();
+const CATEGORY_OPTIONS = [...REGISTRY.categories.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+/** "What is it?": automatic (category -> method) or manual method choice. */
+function buildObject(state: LabState, changed: () => void, hooks: ObjectHooks): HTMLElement {
+  const box = el('div', 'section');
+  box.dataset.section = 'object';
+  box.append(head('What is it?', () => { state.recon = { selection: 'auto', recognize: true, category: null }; changed(); }, 'Reset'));
+  const r = state.recon;
+  box.append(segField('Method', [['auto', 'Automatic'], ['manual', 'Manual']], r.selection, (v) => {
+    if (v === 'manual') { hooks.fineTune(); return; }
+    state.recon.selection = 'auto'; changed();
+  }, 'recon'));
+  if (r.selection === 'auto') {
+    const row = el('div', 'field');
+    const l = el('label'); l.textContent = 'Object';
+    const sel = document.createElement('select');
+    sel.dataset.testid = 'category-select';
+    sel.append(new Option(r.recognize ? 'Let the lab guess' : 'Not set (generic)', ''));
+    for (const c of CATEGORY_OPTIONS) sel.append(new Option(`${c.name} · ${FAMILIES[c.family].label.toLowerCase()}`, c.id));
+    sel.value = r.category ?? '';
+    sel.addEventListener('change', () => hooks.pickCategory(sel.value || null));
+    row.append(l, sel);
+    box.append(row);
+    const lab = el('label', 'check full') as HTMLLabelElement;
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = r.recognize; cb.dataset.testid = 'recognize';
+    cb.addEventListener('change', () => { state.recon.recognize = cb.checked; changed(); });
+    lab.append(cb, document.createTextNode('Recognise the drawing (Quick, Draw! model, runs on this device)'));
+    const crow = el('div', 'field'); crow.append(lab); box.append(crow);
+    const rec = el('div', 'recog'); rec.id = 'recog-box'; rec.dataset.testid = 'recognition';
+    box.append(rec);
+    box.append(note('Automatic: what the drawing is decides the method (sphere, container, inflation…). Generic drawings keep the manual method.'));
+  } else {
+    box.append(selectRow('Method', listMethods().map((m) => [m.id, m.label]), state.settings.method.method, (v) => {
+      state.settings = withMethod(state.settings, v as ConversionMethod); changed();
+    }, 'method'));
+  }
+  const actions = el('div', 'row-actions');
+  const cmp = document.createElement('button');
+  cmp.textContent = 'Compare methods'; cmp.dataset.testid = 'compare'; cmp.title = 'Convert this drawing with several methods side by side';
+  cmp.addEventListener('click', () => hooks.compare());
+  actions.append(cmp);
+  if (r.selection === 'auto') {
+    const ft = document.createElement('button');
+    ft.textContent = 'Fine-tune…'; ft.dataset.testid = 'fine-tune'; ft.title = 'Switch to manual with the method and settings used now';
+    ft.addEventListener('click', () => hooks.fineTune());
+    actions.append(ft);
+  }
+  box.append(actions);
+  return box;
+}
+
+const pct = (p: number) => `${Math.round(p * 100)}%`;
+
+/** Refreshes the recognition readout after each conversion (no full re-render, so sliders keep focus). */
+export function updateObjectPanel(host: HTMLElement, state: LabState, hooks: ObjectHooks): void {
+  const box = host.querySelector<HTMLElement>('#recog-box');
+  if (!box) return;
+  const rec = state.recognition;
+  const info = state.result?.reconstruction;
+  const lines: string[] = [];
+  const escTxt = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  if (state.recon.category) {
+    const c = REGISTRY.categories.get(state.recon.category);
+    lines.push(`<div class="recog-main">Chosen: <b>${escTxt(c?.name ?? state.recon.category)}</b>${info ? ` → ${escTxt(methodName(info.usedMethod))}` : ''}</div>`);
+  } else if (!state.recon.recognize) {
+    lines.push('<div class="recog-main">Recognition is off: pick what the drawing is, or use the generic method.</div>');
+  } else if (state.recognizerStatus === 'loading') {
+    lines.push('<div class="recog-main">Loading the recognition model…</div>');
+  } else if (state.recognizerStatus === 'unavailable') {
+    lines.push('<div class="recog-main">The recognition model could not be loaded. Pick what the drawing is.</div>');
+  } else if (rec?.skipped === 'too-little') {
+    lines.push('<div class="recog-main">Keep drawing: too little to recognise yet.</div>');
+  } else if (rec?.skipped === 'no-strokes') {
+    lines.push('<div class="recog-main">No pen strokes to recognise (imported image). Pick what it is.</div>');
+  } else if (info && info.source === 'recognized') {
+    lines.push(`<div class="recog-main">Looks like <b>${escTxt(info.categoryName ?? '')}</b> (${pct(info.confidence ?? 0)}) → ${escTxt(methodName(info.usedMethod))}</div>`);
+  } else if (info && info.needsConfirmation) {
+    lines.push(`<div class="recog-main">Not sure what this is: used ${escTxt(methodName(info.usedMethod))}. Is it…</div>`);
+  }
+  const alts = info?.alternatives ?? [];
+  if (!state.recon.category && alts.length) {
+    lines.push(`<div class="chips">${alts.slice(0, 5).map((a) => `<button class="chip" data-cat="${a.category}" data-testid="chip-${a.category}" title="Use ${escTxt(a.name)}">${escTxt(a.name)} <span>${pct(a.p)}</span></button>`).join('')}</div>`);
+  }
+  if (rec && !rec.skipped && !state.recon.category) {
+    const top = rec.ranked.slice(0, 3).map((x) => `${x.label} ${pct(x.p)}`).join(', ');
+    lines.push(`<div class="hint">Model: ${escTxt(top)} · ${escTxt(rec.classifier)} · ${(rec.ms ?? 0).toFixed(0)} ms</div>`);
+  }
+  box.innerHTML = lines.join('');
+  box.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((b) => b.addEventListener('click', () => hooks.pickCategory(b.dataset.cat!)));
+}
+
+export function methodName(id: ConversionMethod): string {
+  return listMethods().find((m) => m.id === id)?.label ?? id;
+}
+
 /** Renders the settings tab. `onChange` is called after every edit. */
-export function renderSettings(host: HTMLElement, state: LabState, onChange: () => void): void {
+export function renderSettings(host: HTMLElement, state: LabState, onChange: () => void, hooks: ObjectHooks): void {
   const s = state.settings;
   host.innerHTML = '';
   const base = () => defaultSettings(s.preset === 'faithful' ? 'faithful' : 'assisted', s.quality === 'custom' ? 'medium' : s.quality);
   let conv: HTMLElement;
   // full re-render for structural changes; header-only refresh when a slider marks preset/quality custom
-  const changed = (rerender = false) => { onChange(); if (rerender) renderSettings(host, state, onChange); };
+  const changed = (rerender = false) => { onChange(); if (rerender) renderSettings(host, state, onChange, hooks); };
   const fieldChanged = (touched = false) => { onChange(); if (touched) { const n = buildConv(); conv.replaceWith(n); conv = n; } };
 
   const buildConv = (): HTMLElement => {
@@ -118,13 +279,12 @@ export function renderSettings(host: HTMLElement, state: LabState, onChange: () 
     changed(true);
   }, 'quality'));
   if (s.quality === 'custom') conv.append(note('Quality: custom resolution or limits.'));
-  const methods = listMethods();
-  conv.append(selectRow('Method', methods.map((m) => [m.id, m.label]), s.method.method, () => { /* only one method in Phase 1 */ }, 'method'));
-  conv.append(note('More methods (bevel, inflation, rotation, multi-view) arrive in later phases.'));
   return conv;
   };
+  host.append(buildObject(state, () => changed(true), hooks));
   conv = buildConv();
   host.append(conv);
+  updateObjectPanel(host, state, hooks);
 
   for (const sec of sections(state)) {
     if (sec.show && !sec.show(s)) continue;

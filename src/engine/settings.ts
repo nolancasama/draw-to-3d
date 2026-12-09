@@ -1,4 +1,28 @@
-import type { ConversionSettings, Diagnostic, QualityPreset } from './types';
+import type { ConversionMethod, ConversionSettings, Diagnostic, ExtrudeSettings, MethodSettings, QualityPreset } from './types';
+
+const BACK = { backFace: 'through' as const, backColor: [220, 220, 220, 255] as [number, number, number, number] };
+
+/** Default settings for each conversion method. */
+export function defaultMethodSettings(method: ConversionMethod): MethodSettings {
+  switch (method) {
+    case 'bevel': return { method, depth: 0.1, bevelSize: 0.02, bevelSegments: 4, sideColoring: 'edge-sample', sideColor: [200, 200, 200, 255], ...BACK };
+    case 'sphere': return { method, segments: 64, ...BACK };
+    case 'ellipsoid': return { method, profile: 'drawn', axis: 'principal', depthRatio: 1, segments: 56, ...BACK };
+    case 'lathe': return { method, axis: 'vertical', depthRatio: 1, segments: 56, hollow: false, wallThickness: 0.012, openEnd: 'top', ...BACK };
+    case 'inflate': return { method, thickness: 0.8, roundness: 1, resolution: 40, ...BACK };
+    case 'tube': return { method, depthRatio: 1, segments: 24, ...BACK };
+    case 'extrude':
+    default:
+      return { method: 'extrude', depth: 0.1, sideColoring: 'edge-sample', sideColor: [200, 200, 200, 255], ...BACK };
+  }
+}
+
+/** Switches the method, keeping the back-face choice. */
+export function withMethod(s: ConversionSettings, method: ConversionMethod): ConversionSettings {
+  if (s.method.method === method) return s;
+  const m = defaultMethodSettings(method);
+  return { ...s, method: { ...m, backFace: s.method.backFace, backColor: s.method.backColor } as MethodSettings };
+}
 
 const QUALITY: Record<Exclude<QualityPreset, 'custom'>, {
   analysisResolution: number; maxContourPoints: number; maxTriangles: number; timeoutMs: number;
@@ -9,7 +33,7 @@ const QUALITY: Record<Exclude<QualityPreset, 'custom'>, {
 };
 
 /** Defaults for a processing preset. Document width 800 px maps to 1 m. */
-export function defaultSettings(preset: 'assisted' | 'faithful' = 'assisted', quality: QualityPreset = 'medium'): ConversionSettings {
+export function defaultSettings(preset: 'assisted' | 'faithful' = 'assisted', quality: QualityPreset = 'medium'): ConversionSettings & { method: ExtrudeSettings } {
   const q = QUALITY[quality === 'custom' ? 'medium' : quality];
   const assisted = preset === 'assisted';
   return {
@@ -29,14 +53,7 @@ export function defaultSettings(preset: 'assisted' | 'faithful' = 'assisted', qu
       fillHolesBelowArea: assisted ? 20 : 0,
       fillEnclosedRegions: false,
     },
-    method: {
-      method: 'extrude',
-      depth: 0.1,
-      sideColoring: 'edge-sample',
-      sideColor: [200, 200, 200, 255],
-      backFace: 'through',
-      backColor: [220, 220, 220, 255],
-    },
+    method: defaultMethodSettings('extrude') as ExtrudeSettings,
     material: { densityKgPerM3: 700, roughness: 0.8, metalness: 0, opacity: 1 },
     limits: {
       maxInputPixels: 4096 * 4096,
@@ -77,8 +94,16 @@ export function mergeSettings(base: ConversionSettings, patch: unknown): Convers
     }
     return out;
   };
-  return merge(base, patch);
+  // The method section is a union: merge onto that method's own defaults.
+  let b = base;
+  const pm = isObj(patch) && isObj(patch.method) ? patch.method.method : undefined;
+  if (typeof pm === 'string' && pm !== base.method.method && METHOD_IDS.includes(pm as ConversionMethod)) {
+    b = { ...base, method: defaultMethodSettings(pm as ConversionMethod) };
+  }
+  return merge(b, patch);
 }
+
+const METHOD_IDS: ConversionMethod[] = ['extrude', 'bevel', 'inflate', 'sphere', 'ellipsoid', 'lathe', 'tube'];
 
 const isColor = (c: unknown) =>
   Array.isArray(c) && c.length === 4 && c.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 255);
@@ -113,13 +138,41 @@ export function validateSettings(s: ConversionSettings): Diagnostic[] {
   num('repairs.fillHolesBelowArea', r.fillHolesBelowArea, 0, 1e8);
   if (typeof r.fillEnclosedRegions !== 'boolean') bad('repairs.fillEnclosedRegions', 'must be true or false');
   const m = s.method;
-  if (m.method !== 'extrude') bad('method.method', `"${String((m as any).method)}" is not an available conversion method`);
+  const oneOf = (path: string, v: unknown, opts: string[]) => { if (!opts.includes(v as string)) bad(path, 'is invalid'); };
+  if (!METHOD_IDS.includes(m.method)) bad('method.method', `"${String((m as any).method)}" is not an available conversion method`);
   else {
-    num('method.depth', m.depth, 0, 100, true);
-    if (!isColor(m.sideColor)) bad('method.sideColor', 'is invalid');
     if (!isColor(m.backColor)) bad('method.backColor', 'is invalid');
-    if (m.sideColoring !== 'edge-sample' && m.sideColoring !== 'solid') bad('method.sideColoring', 'is invalid');
-    if (m.backFace !== 'through' && m.backFace !== 'solid') bad('method.backFace', 'is invalid');
+    oneOf('method.backFace', m.backFace, ['through', 'solid']);
+    const axes = ['vertical', 'horizontal', 'principal'];
+    switch (m.method) {
+      case 'extrude':
+      case 'bevel':
+        num('method.depth', m.depth, 0, 100, true);
+        if (!isColor(m.sideColor)) bad('method.sideColor', 'is invalid');
+        oneOf('method.sideColoring', m.sideColoring, ['edge-sample', 'solid']);
+        if (m.method === 'bevel') {
+          num('method.bevelSize', m.bevelSize, 0, 50, true);
+          num('method.bevelSegments', m.bevelSegments, 1, 16);
+        }
+        break;
+      case 'sphere': num('method.segments', m.segments, 8, 256); break;
+      case 'ellipsoid':
+        num('method.segments', m.segments, 8, 256); num('method.depthRatio', m.depthRatio, 0.05, 4);
+        oneOf('method.profile', m.profile, ['drawn', 'fitted']); oneOf('method.axis', m.axis, axes);
+        break;
+      case 'lathe':
+        num('method.segments', m.segments, 8, 256); num('method.depthRatio', m.depthRatio, 0.05, 4);
+        num('method.wallThickness', m.wallThickness, 0, 50, true);
+        oneOf('method.axis', m.axis, axes); oneOf('method.openEnd', m.openEnd, ['top', 'bottom']);
+        if (typeof m.hollow !== 'boolean') bad('method.hollow', 'must be true or false');
+        break;
+      case 'inflate':
+        num('method.thickness', m.thickness, 0.02, 4); num('method.roundness', m.roundness, 0, 1); num('method.resolution', m.resolution, 8, 160);
+        break;
+      case 'tube':
+        num('method.segments', m.segments, 6, 128); num('method.depthRatio', m.depthRatio, 0.05, 4);
+        break;
+    }
   }
   const mat = s.material;
   num('material.densityKgPerM3', mat.densityKgPerM3, 0, 1e6, true);

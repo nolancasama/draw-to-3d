@@ -134,3 +134,11 @@ ul.plain li { margin: 2px 0; }
   .workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 1fr 1fr; }
   .side-panel { grid-column: 1 / -1; }
 }
+
+/* What is it? (reconstruction) */
+.recog { margin: 6px 0 4px; font-size: 12px; }
+.recog .recog-main { margin-bottom: 4px; }
+.recog .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.recog .chip { font-size: 12px; padding: 2px 8px; border-radius: 12px; }
+.recog .chip span { opacity: 0.6; }
+.row-actions { display: flex; gap: 6px; margin-top: 6px; }

@@ -36,6 +36,21 @@ export function renderResults(host: HTMLElement, state: LabState): void {
     parts.push(`<div class="msg ${msg.severity}" data-code="${esc(msg.code)}"><div>${esc(msg.message)}</div>${msg.suggestion ? `<div class="suggest">→ ${esc(msg.suggestion)}</div>` : ''}<div class="code">${esc(msg.code)}</div></div>`);
   }
   parts.push('</div>');
+  const rc = r.reconstruction;
+  if (rc) {
+    const src: Record<string, string> = { manual: 'chosen by hand', external: 'object chosen', recognized: 'recognised', unrecognized: 'not recognised' };
+    const rows: [string, string][] = [
+      ['Object', rc.categoryName ? `${esc(rc.categoryName)} (${src[rc.source]}${rc.source === 'recognized' && rc.confidence !== null ? `, ${Math.round(rc.confidence * 100)}%` : ''})` : esc(src[rc.source])],
+      ['Method', rc.requestedMethod === rc.usedMethod ? esc(rc.usedMethod) : `${esc(rc.usedMethod)} <span class="fail">(wanted ${esc(rc.requestedMethod)})</span>`],
+      ['Hollow', rc.capabilities.hollow ? `yes, holds ${((rc.capabilities.capacityM3 ?? 0) * 1e6).toFixed(0)} ml` : 'no'],
+      ['Animation', rc.animationReadiness === 'spine' ? 'spine (segment chain)' : 'static (no skeleton)'],
+      ['Collision', esc(summarizeCollision(r))],
+    ];
+    parts.push(`<div class="section" data-testid="reconstruction"><div class="section-head"><h4>Reconstruction</h4></div><table class="kv">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`);
+    if (rc.fallbacks.length) parts.push(`<ul class="plain">${rc.fallbacks.map((f) => `<li><b>Tried ${esc(f.method)}:</b> ${esc(f.reason)}</li>`).join('')}</ul>`);
+    if (rc.inferred.length) parts.push(`<div class="note"><b>Inferred, not drawn:</b></div><ul class="plain" data-testid="inferred">${rc.inferred.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`);
+    parts.push('</div>');
+  }
   if (r.properties) {
     parts.push(`<div class="section"><div class="section-head"><h4>Whole object</h4></div>${propertiesTable(r.properties, state.settings.material.densityKgPerM3)}</div>`);
   }
@@ -129,4 +144,11 @@ export function updateDebug(host: HTMLElement, r: ConversionResult | null, vs: V
       return `<tr><td>${p.id}</td><td class="${good ? 'pass' : 'fail'}">${flags.join(', ')}</td></tr>`;
     }).join('')}</table>` : '<p class="note">No mesh.</p>';
   }
+}
+
+function summarizeCollision(r: ConversionResult): string {
+  if (!r.collision) return 'triangle mesh per part';
+  const n: Record<string, number> = {};
+  for (const c of r.collision) n[c.kind] = (n[c.kind] ?? 0) + 1;
+  return Object.entries(n).map(([k, v]) => `${v} ${k}${v === 1 ? '' : 's'}`).join(', ');
 }

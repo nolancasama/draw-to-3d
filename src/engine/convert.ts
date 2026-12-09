@@ -1,8 +1,8 @@
 // convert(): the 13-stage pipeline (docs/ARCHITECTURE.md). Pure, deterministic, never throws.
 import earcut from 'earcut';
 import type {
-  ConversionResult, ConvertRequest, Contour, DebugStages, Diagnostic, Diagnostics, DrawingDocument,
-  MeshPart, PhysicalProperties, RasterImage, RGBA,
+  CollisionShape, ConversionResult, ConvertRequest, Contour, DebugStages, Diagnostic, Diagnostics, DrawingDocument,
+  MeshPart, PhysicalProperties, RasterImage, RGBA, SpineData,
 } from './types';
 import { ENGINE_FORMAT_VERSION } from './types';
 import { validateSettings } from './settings';
@@ -13,6 +13,7 @@ import { pointInRing, signedArea, traceRings, type Ring } from './pipeline/conto
 import { simplifyComponent } from './pipeline/simplify';
 import { buildTexture } from './pipeline/texture';
 import { getMethod } from './methods/registry';
+import { measureOutlineInk } from './methods/shared';
 import type { ComponentShape, WorldFrame } from './methods/types';
 import { validateMesh } from './mesh/validate';
 import { computeProperties } from './mesh/properties';
@@ -236,11 +237,27 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
         message: `Part ${c + 1}: the triangulated surface differs from the outline area by ${(Math.abs(triArea - polyArea) / Math.max(1e-9, polyArea) * 100).toFixed(2)}%.` });
     }
     const capIndices = Uint32Array.from(tri);
-    shapes.push({ componentIndex: c, rings: rs, capIndices });
+    shapes.push({ componentIndex: c, rings: rs, capIndices, ...(method.id !== 'extrude' ? { outlineInk: measureOutlineInk(image, paper, rs) } : {}) });
     capDebug.push({ componentIndex: c, positions: Float32Array.from(flat), indices: capIndices });
   }
   stage('triangulate');
   if (!shapes.length) return err('COMPONENT_FAILED', 'No part of the drawing could be turned into a surface.', 'Try faithful mode or a higher quality preset.');
+
+  // 8a. Methods that build one object (sphere, revolve) take the main part; separate marks must be small.
+  if (method.singleComponent && shapes.length > 1) {
+    const areas = shapes.map((s) => Math.abs(signedArea(s.rings[0])));
+    const totalArea = areas.reduce((a, b) => a + b, 0);
+    let best = 0;
+    for (let i = 1; i < areas.length; i++) if (areas[i] > areas[best]) best = i;
+    if (areas[best] < 0.8 * totalArea) {
+      return err('METHOD_UNSUITABLE', `${method.label} builds one object, but this drawing has ${shapes.length} separate parts of similar size.`,
+        'Join the parts, or choose organic inflation or extrusion.');
+    }
+    const dropped = shapes.length - 1;
+    shapes.splice(0, shapes.length, shapes[best]);
+    diag.repairs.push({ kind: 'method-main-part', origin: 'requested', amount: dropped,
+      description: `${method.label} builds one object from the main part; ${dropped} small separate mark${dropped === 1 ? ' was' : 's were'} left out.` });
+  }
 
   // 8. Method build
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -259,16 +276,55 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
       'Increase contour simplification or use a lower quality preset.');
   }
   const ctx = { frame, settings };
+  if (method.check) {
+    for (const s of shapes) {
+      const why = method.check(s, settings.method, ctx);
+      if (why) {
+        diag.messages.push({ severity: 'error', code: 'METHOD_UNSUITABLE', componentIndex: s.componentIndex,
+          message: `${method.label} can't be used${shapes.length > 1 ? ` for part ${s.componentIndex + 1}` : ''}: ${why}`,
+          suggestion: 'Choose another method (organic inflation works on any outline).' });
+        return failed(diag, methodId);
+      }
+    }
+  }
   const parts: MeshPart[] = [];
+  const collision: CollisionShape[] = [];
+  const spines: SpineData[] = [];
+  let methodCollision = false;
   for (const s of shapes) {
     const g = method.build(s, settings.method, ctx);
+    const id = `part-${s.componentIndex}`;
     parts.push({
-      id: `part-${s.componentIndex}`, componentIndex: s.componentIndex,
+      id, componentIndex: s.componentIndex,
       positions: g.positions, normals: g.normals, uvs: g.uvs, indices: g.indices, groups: g.groups,
       validation: null as unknown as MeshPart['validation'], properties: null as unknown as PhysicalProperties,
+      ...(g.capacity !== undefined ? { capacity: g.capacity } : {}),
     });
+    if (g.collision) { methodCollision = true; for (const c of g.collision) collision.push({ ...c, partId: id } as CollisionShape); }
+    else collision.push({ kind: 'triangle-mesh', partId: id, convex: false });
+    if (g.spine) spines.push({ partId: id, ...g.spine });
+    if (g.notes) diag.messages.push(...g.notes);
     diag.stats.vertices += g.positions.length / 3;
     diag.stats.triangles += g.indices.length / 3;
+  }
+  // Volumetric methods need not match the outline's bounding box exactly (a fitted sphere, round ends):
+  // re-centre in x and re-ground in y so the placement convention holds for every method.
+  let lowest = Infinity, left = Infinity, right = -Infinity;
+  for (const p of parts) for (let i = 0; i < p.positions.length; i += 3) {
+    if (p.positions[i + 1] < lowest) lowest = p.positions[i + 1];
+    if (p.positions[i] < left) left = p.positions[i];
+    if (p.positions[i] > right) right = p.positions[i];
+  }
+  const dx = Number.isFinite(left) ? (left + right) / 2 : 0, dy = Number.isFinite(lowest) ? lowest : 0;
+  if (Math.abs(dx) > 1e-7 || Math.abs(dy) > 1e-7) {
+    for (const p of parts) for (let i = 0; i < p.positions.length; i += 3) { p.positions[i] -= dx; p.positions[i + 1] -= dy; }
+    const shift = (a: number[] | Float32Array, o = 0) => { for (let i = o; i < a.length; i += 3) { a[i] -= dx; a[i + 1] -= dy; } };
+    for (const c of collision) {
+      if (c.kind === 'sphere') shift(c.center);
+      else if (c.kind === 'capsule') { shift(c.a); shift(c.b); }
+      else if (c.kind === 'convex-hull') shift(c.points);
+    }
+    for (const sp of spines) shift(sp.points);
   }
   stage('build');
 
@@ -322,7 +378,10 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
   if (req.debug) diag.stages = buildStages(rawMask, mask, k, compRaw, compFinal, capDebug);
 
   const ok = parts.length > 0 && !diag.messages.some((m) => m.severity === 'error');
-  return { ok, formatVersion: ENGINE_FORMAT_VERSION, method: methodId, parts, texture, materials, properties, diagnostics: diag };
+  const out: ConversionResult = { ok, formatVersion: ENGINE_FORMAT_VERSION, method: methodId, parts, texture, materials, properties, diagnostics: diag };
+  if (methodCollision) out.collision = collision;
+  if (spines.length) out.spines = spines;
+  return out;
 }
 
 function buildStages(rawMask: Mask, mask: Mask, k: number, raw: Float64Array[][], fin: Float64Array[][],

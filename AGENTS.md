@@ -44,10 +44,14 @@ and run `npm run test:godot`. Consumers vendor the folder; never fix a vendored 
 |---|---|
 | `src/engine/raster/` | `tests/unit/raster.test.ts`, gallery tests |
 | `src/engine/pipeline/`, `methods/`, `mesh/` | `tests/unit/*.test.ts`, `tests/unit/gallery.test.ts` |
+| `src/engine/methods/` (volumetric: sphere, revolve, heightfield, tube, shared) | `tests/unit/methods.test.ts`, gallery tests, then `tests/visual/reconstruction.spec.ts` (judge the renders: outline ink, flanges, poles) |
+| `src/engine/reconstruct/` | `tests/unit/methods.test.ts` (planner), `tests/unit/recognition.test.ts` (registry labels), `tests/e2e/reconstruction.spec.ts` |
+| `src/recognition/`, `public/models/` | `tests/unit/recognition.test.ts` (PyTorch parity), `tests/e2e/reconstruction.spec.ts` |
 | `src/engine/io/` | `tests/unit/io.test.ts` |
 | `src/engine/worker/` | `tests/e2e/conversion.spec.ts` |
 | `src/adapters/three/` | `tests/e2e/viewport.spec.ts`, `tests/visual/` |
 | `src/lab/` | `tests/e2e/*.spec.ts` |
+| `.github/workflows/deploy-pages.yml`, `vite.config.ts` `base` | push to `main`, then check the Pages run and the live lab |
 | `src/engine/profile/` | `tests/unit/profile.test.ts`, then `npm run test:godot` |
 | `godot/addons/draw_to_3d/` | `npm run test:godot` (conformance against the TS fixtures) |
 

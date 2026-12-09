@@ -1,13 +1,14 @@
 import {
-  buildGallery, createDocument, defaultSettings, parseProject, serializeProject, toEngineData,
-  type ConversionResult, type GalleryItem, type RGBA,
+  buildGallery, createDocument, createRegistry, defaultSettings, FAMILIES, parseProject, serializeProject, settingsFor, toEngineData,
+  type ConversionMethod, type ConversionResult, type ConversionSettings, type GalleryItem, type RGBA,
 } from './engine';
+import { contourStrokes, documentStrokes, SketchRecognizer, type Recognition } from './recognition';
 import { ConversionClient } from './engine/worker/client';
 import { exportGLB } from './adapters/three';
 import { Editor } from './lab/editor';
 import { buildDebug, renderResults, updateDebug } from './lab/infoPanels';
 import { cornerColor, decodeAssets, decodeDataUrl, download, makeAssetRef, opaqueCorners, rasterToDataUrl, readFileDataUrl } from './lab/io';
-import { renderSettings } from './lab/settingsPanel';
+import { methodName, renderSettings, updateObjectPanel, type ObjectHooks } from './lab/settingsPanel';
 import { History, LabState, hexToRgba, rgbaToHex, type Tool } from './lab/state';
 import { Viewport, type DisplayMode, type ViewName } from './lab/viewport';
 
@@ -19,6 +20,11 @@ const editor = new Editor(state, history, $('#canvas-host'));
 const viewport = new Viewport($('#viewport-host'));
 const client = new ConversionClient();
 const gallery = buildGallery();
+const registry = createRegistry();
+let recognizer: SketchRecognizer | null = null;
+SketchRecognizer.load(`${import.meta.env.BASE_URL}models/sketch-model.bin`)
+  .then((r) => { recognizer = r; state.recognizerStatus = 'ready'; if (state.recon.selection === 'auto') scheduleConvert(); else refreshObjectPanel(); })
+  .catch(() => { state.recognizerStatus = 'unavailable'; refreshObjectPanel(); });
 
 // ─── Status / toast ──────────────────────────────────────────────────────────
 function setStatus(text: string, kind: '' | 'ok' | 'warn' | 'err' | 'busy' = ''): void {
@@ -49,12 +55,32 @@ function convertNow(): Promise<void> {
   clearTimeout(pendingTimer);
   const seq = ++convertSeq;
   setStatus('Converting…', 'busy');
-  const p = client.convert({ drawing: state.doc, assets: state.assets, settings: structuredClone(state.settings), debug: true }).then((out) => {
+  const req = { drawing: state.doc, assets: state.assets, settings: structuredClone(state.settings), debug: true };
+  let job;
+  if (state.recon.selection === 'auto') {
+    const recognition = recognizeNow();
+    job = client.reconstruct({ ...req, selection: 'auto', category: state.recon.category, recognition: recognition && !recognition.skipped ? recognition : null });
+  } else {
+    state.recognition = null;
+    job = client.reconstruct({ ...req, selection: 'manual' });
+  }
+  const p = job.then((out) => {
     if ('cancelled' in out || seq !== convertSeq) return;
     applyResult(out);
   });
   lastConvertDone = p;
   return p;
+}
+
+/** Runs the classifier on the drawing's pen strokes (a few ms, main thread) unless a category is chosen. */
+function recognizeNow(): Recognition | null {
+  if (state.recon.category || !state.recon.recognize || !recognizer) { state.recognition = null; return null; }
+  const { strokes, hasImages } = documentStrokes(state.doc);
+  let input = strokes;
+  // Imported images have no pen strokes: use the outline of the last conversion instead.
+  if (!strokes.length && hasImages && state.result?.diagnostics.stages) input = contourStrokes(state.result.diagnostics.stages.simplifiedContours);
+  state.recognition = recognizer.recognize(input);
+  return state.recognition;
 }
 
 function applyResult(r: ConversionResult): void {
@@ -233,7 +259,56 @@ document.querySelectorAll<HTMLButtonElement>('.tabs [data-tab]').forEach((b) => 
 }));
 
 function settingsChanged(): void { state.emit('settings'); scheduleConvert(); }
-function rerenderSettings(): void { renderSettings($('#settings-body'), state, settingsChanged); }
+
+const objectHooks: ObjectHooks = {
+  pickCategory: (id) => { state.recon.category = id; state.recon.selection = 'auto'; rerenderSettings(); void convertNow(); },
+  compare: () => { void compareMethods(); },
+  fineTune: () => { fineTune(); },
+};
+function rerenderSettings(): void { renderSettings($('#settings-body'), state, settingsChanged, objectHooks); }
+function refreshObjectPanel(): void { updateObjectPanel($('#settings-body'), state, objectHooks); }
+
+/** The settings the automatic result used (method, category parameters, fill, density). */
+function settingsUsed(base: ConversionSettings, method: ConversionMethod, categoryId: string | null): ConversionSettings {
+  const s = settingsFor(base, method, categoryId);
+  const cat = categoryId ? registry.categories.get(categoryId) : undefined;
+  if (cat && FAMILIES[cat.family].fillOutline && base.preset !== 'faithful') s.repairs = { ...s.repairs, fillEnclosedRegions: true };
+  if (cat?.densityKgPerM3) s.material = { ...s.material, densityKgPerM3: cat.densityKgPerM3 };
+  return s;
+}
+
+/** Switch to manual, starting from exactly what the automatic result used. */
+function fineTune(): void {
+  const info = state.result?.reconstruction;
+  if (info && state.recon.selection === 'auto') state.settings = settingsUsed(state.settings, info.usedMethod, info.category);
+  state.recon.selection = 'manual';
+  rerenderSettings();
+  settingsChanged();
+}
+
+/** Converts the same drawing with several methods and shows them side by side. */
+async function compareMethods(): Promise<{ method: string; ok: boolean; triangles: number }[]> {
+  const info = state.result?.reconstruction;
+  const cat = state.recon.selection === 'auto' ? info?.category ?? state.recon.category : null;
+  const methods: ConversionMethod[] = ['extrude', 'bevel', 'inflate'];
+  if (info && !methods.includes(info.usedMethod)) methods.push(info.usedMethod);
+  if (state.recon.selection === 'manual' && !methods.includes(state.settings.method.method)) methods.push(state.settings.method.method);
+  setStatus('Comparing…', 'busy');
+  const runner = new ConversionClient();
+  const items: { label: string; result: ConversionResult }[] = [];
+  try {
+    for (const m of methods) {
+      const r = await runner.convert({ drawing: state.doc, assets: state.assets, settings: settingsUsed(state.settings, m, cat ?? null) });
+      if (!('cancelled' in r)) items.push({ label: methodName(m), result: r });
+    }
+  } finally { runner.dispose(); }
+  viewport.setCompare(items);
+  $('#viewport-message').hidden = true;
+  const failed = items.filter((x) => !x.result.ok).map((x) => x.label);
+  setStatus(`Comparing ${items.length - failed.length}`, 'ok');
+  toast(`Side by side: ${items.filter((x) => x.result.ok).map((x) => x.label).join(', ')}.${failed.length ? ` Not possible: ${failed.join(', ')}.` : ''} Draw or press Convert to go back.`);
+  return items.map((x) => ({ method: x.result.method, ok: x.result.ok, triangles: x.result.diagnostics.stats.triangles }));
+}
 
 // ─── Gallery ─────────────────────────────────────────────────────────────────
 async function loadGallery(id: string): Promise<void> {
@@ -246,6 +321,8 @@ async function loadGallery(id: string): Promise<void> {
   state.doc = doc;
   state.activeLayerId = doc.layers[0].id;
   state.settings = settingsForItem(g);
+  // Category items demonstrate automatic reconstruction; the others are plain conversion regression cases.
+  state.recon = g.category ? { selection: 'auto', recognize: true, category: g.category } : { selection: 'manual', recognize: true, category: null };
   editor.reset(); syncRail(); buildToolOptions(); rerenderSettings();
   state.emit('doc');
   await convertNow();
@@ -259,7 +336,8 @@ async function runGallery(): Promise<{ id: string; pass: boolean }[]> {
   const rows: { id: string; pass: boolean; html: string }[] = [];
   try {
     for (const g of gallery) {
-      const r = await runner.convert({ drawing: g.document, assets: g.assets, settings: settingsForItem(g) });
+      const req = { drawing: g.document, assets: g.assets, settings: settingsForItem(g) };
+      const r = await (g.category ? runner.reconstruct({ ...req, category: g.category }) : runner.convert(req));
       if ('cancelled' in r) continue;
       const e = g.expect, st = r.diagnostics.stats;
       const problems: string[] = [];
@@ -268,6 +346,8 @@ async function runGallery(): Promise<{ id: string; pass: boolean }[]> {
       if (e.holes !== undefined && st.holes !== e.holes) problems.push(`holes ${st.holes}≠${e.holes}`);
       for (const c of e.codes ?? []) if (!r.diagnostics.messages.some((m) => m.code === c)) problems.push(`missing ${c}`);
       if (e.closed && !r.parts.every((p) => p.validation.closed && p.validation.manifold && p.validation.outwardOriented)) problems.push('not closed');
+      if (e.method && r.reconstruction?.usedMethod !== e.method) problems.push(`used ${r.reconstruction?.usedMethod ?? r.method}≠${e.method}`);
+      if (e.hollow !== undefined && r.reconstruction?.capabilities.hollow !== e.hollow) problems.push(e.hollow ? 'not hollow' : 'hollow');
       const pass = problems.length === 0;
       rows.push({ id: g.id, pass, html: `<tr><td>${g.id}</td><td class="${pass ? 'pass' : 'fail'}">${pass ? 'pass' : escapeHtml(problems.join(', '))}</td><td>${st.triangles}</td><td>${r.diagnostics.totalMs.toFixed(0)} ms</td></tr>` });
     }
@@ -377,6 +457,7 @@ window.addEventListener('keydown', (e) => {
 state.on('doc', () => scheduleConvert());
 state.on('result', () => {
   renderResults($('#results-body'), state);
+  refreshObjectPanel();
   updateDebug($('#debug-body'), state.result, viewport.stats);
 });
 buildRail();
@@ -402,6 +483,15 @@ Object.assign(window, {
     settle: async () => { clearTimeout(pendingTimer); await convertNow(); return summary(); },
     loadGallery: async (id: string) => { await loadGallery(id); return summary(); },
     runGallery,
+    compareMethods,
+    pickCategory: async (id: string | null) => { state.recon.category = id; state.recon.selection = 'auto'; rerenderSettings(); await convertNow(); return summary(); },
+    setSelection: async (sel: 'auto' | 'manual', method?: ConversionMethod) => {
+      state.recon.selection = sel;
+      if (method) state.settings = { ...state.settings, method: settingsFor(state.settings, method, null).method };
+      rerenderSettings(); await convertNow(); return summary();
+    },
+    recognition: () => state.recognition,
+    recognizerReady: () => state.recognizerStatus,
     exportGLB: doExportGLB,
     exportEngine: () => doExportEngine().length,
     saveProject: () => serializeProject(state.doc, state.settings),
@@ -421,5 +511,9 @@ function summary() {
     closed: r.parts.every((p) => p.validation.closed && p.validation.manifold && p.validation.outwardOriented),
     dims: r.properties?.dimensions ?? null,
     mass: r.properties?.mass.available ? r.properties.mass.value : null,
+    method: r.method,
+    reconstruction: r.reconstruction ?? null,
+    collision: (r.collision ?? []).map((c) => c.kind),
+    spines: r.spines?.length ?? 0,
   };
 }

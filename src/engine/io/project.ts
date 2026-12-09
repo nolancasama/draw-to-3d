@@ -70,7 +70,13 @@ export function toEngineData(result: ConversionResult): EngineDataFile {
     })),
     materials: result.materials,
     properties: result.properties,
-    collision: result.parts.map((p) => ({ partId: p.id, kind: 'triangle-mesh' as const, convex: isConvexPart(p.positions, p.indices) })),
+    collision: result.collision
+      ? result.collision.map((c) => (c.kind === 'triangle-mesh'
+        ? { ...c, convex: isConvexPart(result.parts.find((p) => p.id === c.partId)!.positions, result.parts.find((p) => p.id === c.partId)!.indices) }
+        : c))
+      : result.parts.map((p) => ({ partId: p.id, kind: 'triangle-mesh' as const, convex: isConvexPart(p.positions, p.indices) })),
+    ...(result.spines ? { spines: result.spines } : {}),
+    ...(result.reconstruction ? { reconstruction: result.reconstruction } : {}),
     diagnostics,
   };
 }

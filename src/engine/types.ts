@@ -21,7 +21,8 @@
  *   Adapters must set texture.flipY = false (Three.js) accordingly.
  */
 
-export const ENGINE_FORMAT_VERSION = 1;
+/** 2 (2026-12-09): collision primitives, spines, reconstruction info, new methods. */
+export const ENGINE_FORMAT_VERSION = 2;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -114,8 +115,89 @@ export interface ExtrudeSettings {
   backColor: RGBA;
 }
 
-/** Union grows as methods are added (bevel, inflate, lathe, ...). Phase 1: extrude only. */
-export type MethodSettings = ExtrudeSettings;
+/** Flat extrusion whose front and back edges are rounded (height field over the outline). */
+export interface BevelSettings {
+  method: 'bevel';
+  /** Total depth in meters. */
+  depth: number;
+  /** Bevel radius in meters (at most half the depth). Narrow parts get a smaller bevel automatically. */
+  bevelSize: number;
+  /** Steps across the rounded edge (1 = chamfer). */
+  bevelSegments: number;
+  sideColoring: SideColoring;
+  sideColor: RGBA;
+  backFace: BackFace;
+  backColor: RGBA;
+}
+
+/** A true sphere fitted to a round outline. */
+export interface SphereSettings {
+  method: 'sphere';
+  /** Segments around the silhouette (latitude rings = segments / 4). */
+  segments: number;
+  backFace: BackFace;
+  backColor: RGBA;
+}
+
+/** Axis used by rotational methods. 'principal' = the outline's long axis. */
+export type RevolveAxis = 'vertical' | 'horizontal' | 'principal';
+
+/** A rounded solid of revolution about the outline's long axis (egg, melon, potato). */
+export interface EllipsoidSettings {
+  method: 'ellipsoid';
+  /** 'drawn' follows the drawn width along the axis (keeps an egg's narrow end); 'fitted' uses a perfect ellipse. */
+  profile: 'drawn' | 'fitted';
+  axis: RevolveAxis;
+  /** Depth of the cross-section relative to its drawn width (1 = round). */
+  depthRatio: number;
+  /** Segments around the axis (also stations along it). */
+  segments: number;
+  backFace: BackFace;
+  backColor: RGBA;
+}
+
+/** Rotational solid (bottle, vase) or hollow container (cup, bowl) from the drawn profile. */
+export interface LatheSettings {
+  method: 'lathe';
+  axis: RevolveAxis;
+  depthRatio: number;
+  segments: number;
+  /** Hollow container with an opening, interior cavity and bottom. */
+  hollow: boolean;
+  /** Wall thickness in meters (hollow only). */
+  wallThickness: number;
+  /** Which end of the axis is open (hollow only). 'top' = the end higher on the page. */
+  openEnd: 'top' | 'bottom';
+  backFace: BackFace;
+  backColor: RGBA;
+}
+
+/** Organic inflation: thicker toward the inside of the outline, thin at its edge. */
+export interface InflateSettings {
+  method: 'inflate';
+  /** Thickness at the widest point, relative to the outline's widest inscribed diameter (1 = as thick as wide). */
+  thickness: number;
+  /** 1 = round (circular cross-section near the edge), 0 = cone. */
+  roundness: number;
+  /** Interior sample points across the long side of the drawing. */
+  resolution: number;
+  backFace: BackFace;
+  backColor: RGBA;
+}
+
+/** Curved tube along the drawing's centre line (snake, worm, rope). */
+export interface TubeSettings {
+  method: 'tube';
+  /** Cross-section depth relative to its drawn width (1 = round). */
+  depthRatio: number;
+  /** Segments around the tube. */
+  segments: number;
+  backFace: BackFace;
+  backColor: RGBA;
+}
+
+/** Union of every working method. */
+export type MethodSettings = ExtrudeSettings | BevelSettings | SphereSettings | EllipsoidSettings | LatheSettings | InflateSettings | TubeSettings;
 export type ConversionMethod = MethodSettings['method'];
 
 /** Appearance and physics are separate: painting something silver changes neither density nor metalness. */
@@ -197,6 +279,28 @@ export interface MeshPart {
   groups: { group: FaceGroup; start: number; count: number }[];
   validation: MeshValidation;
   properties: PhysicalProperties;
+  /** Hollow containers only: volume of the open interior cavity, m³. */
+  capacity?: number;
+}
+
+/**
+ * Collision primitives in world space (meters). Hosts build their own physics shapes from these.
+ * 'triangle-mesh' means "use the part's render mesh"; `convex` says whether it is convex.
+ */
+export type CollisionShape =
+  | { kind: 'sphere'; partId: string; center: Vec3; radius: number }
+  | { kind: 'capsule'; partId: string; a: Vec3; b: Vec3; radius: number }
+  /** Convex hull of the given points (xyz triples). */
+  | { kind: 'convex-hull'; partId: string; points: number[] }
+  | { kind: 'triangle-mesh'; partId: string; convex: boolean };
+
+/** Centre line of an elongated body (tube method): animation-ready segment chain. */
+export interface SpineData {
+  partId: string;
+  /** xyz triples, world meters, head (first) to tail (last). */
+  points: number[];
+  /** Body radius at each point, meters. */
+  radii: number[];
 }
 
 export type Severity = 'info' | 'warning' | 'error';
@@ -290,6 +394,48 @@ export interface ConversionResult {
   /** Over all parts. Volume/mass/COM/inertia available only if every part is closed. */
   properties: PhysicalProperties | null;
   diagnostics: Diagnostics;
+  /** Collision primitives chosen by the method. Absent = use each part's triangle mesh. */
+  collision?: CollisionShape[];
+  /** Elongated bodies only (tube). */
+  spines?: SpineData[];
+  /** Filled by reconstruct() (category-aware planner); absent for plain convert(). */
+  reconstruction?: ReconstructionInfo;
+}
+
+// ─── Category-aware reconstruction ──────────────────────────────────────────
+
+/** A classifier's answer, as given to reconstruct(). Any classifier may produce it. */
+export interface RecognitionResult {
+  /** Best guesses first. `label` is the classifier's own label (e.g. a Quick, Draw! category). */
+  ranked: { label: string; p: number }[];
+  classifier: string;
+  /** Inference time, when known. */
+  ms?: number;
+}
+
+export interface ReconstructionInfo {
+  /** How the method was chosen. */
+  source: 'manual' | 'external' | 'recognized' | 'unrecognized';
+  category: string | null;
+  categoryName: string | null;
+  /** Probability of the chosen category (recognized) or 1 (external); null otherwise. */
+  confidence: number | null;
+  /** Likely categories to offer the player, best first. */
+  alternatives: { category: string; name: string; p: number }[];
+  /** Recognition was not confident: the generic method was used and the player should confirm a category. */
+  needsConfirmation: boolean;
+  family: string | null;
+  requestedMethod: ConversionMethod;
+  usedMethod: ConversionMethod;
+  /** Every method that was tried and failed before usedMethod, with the reason. */
+  fallbacks: { method: ConversionMethod; reason: string }[];
+  /** Plain statements of what was inferred rather than drawn. */
+  inferred: string[];
+  capabilities: { hollow: boolean; capacityM3: number | null; spine: boolean; articulated: false };
+  /** What a downstream animation system can rely on. 'spine' = a SpineData chain is present. */
+  animationReadiness: 'static' | 'spine';
+  registryVersion: number;
+  classifier: string | null;
 }
 
 // ─── Persistence ────────────────────────────────────────────────────────────
@@ -317,7 +463,9 @@ export interface EngineDataFile {
   }[];
   materials: MaterialDescription[];
   properties: PhysicalProperties | null;
-  /** Phase 1: per-part triangle mesh, flagged convex or not. Richer colliders come in Phase 5. */
-  collision: { partId: string; kind: 'triangle-mesh'; convex: boolean }[];
+  /** Method-specific primitives, or a per-part triangle mesh flagged convex or not. */
+  collision: CollisionShape[];
+  spines?: SpineData[];
+  reconstruction?: ReconstructionInfo;
   diagnostics: Omit<Diagnostics, 'stages'>;
 }

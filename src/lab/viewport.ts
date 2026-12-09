@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VertexNormalsHelper } from 'three/addons/helpers/VertexNormalsHelper.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import type { ConversionResult } from '../engine';
 import { buildObject, disposeObject, type BuiltObject } from '../adapters/three';
 
@@ -18,6 +19,9 @@ export class Viewport {
   private camera: THREE.Camera;
   private controls: OrbitControls;
   private built: BuiltObject | null = null;
+  private result: ConversionResult | null = null;
+  /** Side-by-side comparison objects (replaces `built` while active). */
+  private compare: { built: BuiltObject; label: THREE.Sprite }[] = [];
   private helpers = new THREE.Group();
   private key: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
@@ -130,15 +134,14 @@ export class Viewport {
   /** Replaces the displayed object (old geometry/materials/textures are disposed). */
   setResult(result: ConversionResult | null): void {
     this.clearObject();
+    this.result = result;
     if (!result || !result.ok || !result.parts.length) { this.comMarker.visible = false; return; }
     this.built = buildObject(result);
     for (const m of Object.values(this.built.materials)) {
       m.userData.orig = { map: m.map, color: m.color.clone(), opacity: m.opacity, transparent: m.transparent };
     }
     this.scene.add(this.built.group);
-    const box = new THREE.Box3().setFromObject(this.built.group);
-    box.getSize(this.size);
-    box.getCenter(this.center);
+    this.frameObjects([this.built.group]);
     const com = result.properties?.centerOfMass;
     if (com?.available) {
       this.comMarker.position.set(com.value[0], com.value[1], com.value[2]);
@@ -146,6 +149,44 @@ export class Viewport {
     }
     this.comAvailable = !!com?.available;
     this.comMarker.visible = this.showCom && this.comAvailable;
+    this.applyMode();
+  }
+
+  /** Shows several results side by side (same drawing, different methods). Failed ones are skipped. */
+  setCompare(items: { label: string; result: ConversionResult }[]): void {
+    this.clearObject();
+    this.result = null;
+    this.comMarker.visible = false;
+    let x = 0;
+    const groups: THREE.Object3D[] = [];
+    for (const it of items) {
+      if (!it.result.ok || !it.result.parts.length) continue;
+      const built = buildObject(it.result, it.label);
+      for (const m of Object.values(built.materials)) m.userData.orig = { map: m.map, color: m.color.clone(), opacity: m.opacity, transparent: m.transparent };
+      const box = new THREE.Box3().setFromObject(built.group);
+      const w = box.max.x - box.min.x;
+      built.group.position.x = x + w / 2;
+      const label = textSprite(it.label);
+      label.position.set(x + w / 2, box.max.y + Math.max(0.04, w * 0.12), 0);
+      label.scale.multiplyScalar(Math.max(0.15, w * 0.6));
+      this.scene.add(built.group, label);
+      groups.push(built.group);
+      this.compare.push({ built, label });
+      x += w + Math.max(0.08, w * 0.3);
+    }
+    for (const c of this.compare) { c.built.group.position.x -= x / 2; c.label.position.x -= x / 2; }
+    if (groups.length) this.frameObjects(groups);
+    this.applyMode();
+    this.setView('front');
+  }
+
+  get comparing(): boolean { return this.compare.length > 0; }
+
+  private frameObjects(objs: THREE.Object3D[]): void {
+    const box = new THREE.Box3();
+    for (const o of objs) box.expandByObject(o);
+    box.getSize(this.size);
+    box.getCenter(this.center);
     const extent = Math.max(this.size.x, this.size.y, this.size.z);
     this.key.shadow.camera.left = -extent; this.key.shadow.camera.right = extent;
     this.key.shadow.camera.top = extent; this.key.shadow.camera.bottom = -extent;
@@ -154,12 +195,18 @@ export class Viewport {
     this.key.target.position.copy(this.center);
     this.key.shadow.camera.updateProjectionMatrix();
     this.updateOrthoFrustum();
-    this.applyMode();
   }
 
   private clearObject(): void {
     this.clearHelpers();
     if (this.built) { disposeObject(this.built.group); this.built = null; }
+    for (const c of this.compare) {
+      disposeObject(c.built.group);
+      (c.label.material as THREE.SpriteMaterial).map?.dispose();
+      c.label.material.dispose();
+      c.label.removeFromParent();
+    }
+    this.compare = [];
   }
 
   private clearHelpers(): void {
@@ -177,10 +224,10 @@ export class Viewport {
 
   private applyMode(): void {
     this.clearHelpers();
-    const b = this.built;
-    if (!b) return;
+    const all = this.built ? [this.built] : this.compare.map((c) => c.built);
+    if (!all.length) return;
     const textured = this.mode === 'texture' || this.mode === 'collision';
-    for (const [name, m] of Object.entries(b.materials)) {
+    for (const [name, m] of all.flatMap((b) => Object.entries(b.materials))) {
       const orig = m.userData.orig as { map: THREE.Texture | null; color: THREE.Color; opacity: number; transparent: boolean };
       m.map = textured ? orig.map : null;
       m.color.copy(textured ? orig.color : new THREE.Color(name === 'side' ? 0xb9c2cf : 0xd7dde6));
@@ -189,18 +236,53 @@ export class Viewport {
       m.opacity = this.mode === 'collision' ? 0.35 : orig.opacity;
       m.needsUpdate = true;
     }
-    if (this.mode === 'collision') {
-      // Phase 1 collision geometry is the triangle mesh itself.
-      for (const mesh of b.meshes) {
-        const wire = new THREE.LineSegments(new THREE.WireframeGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color: 0x00b36b }));
-        this.helpers.add(wire);
-      }
-    }
+    const b = this.built;
+    if (!b) return;
+    if (this.mode === 'collision') this.addCollisionHelpers(b);
     if (this.showNormals) {
       const len = Math.max(this.size.x, this.size.y, this.size.z) * 0.04;
       for (const mesh of b.meshes) this.helpers.add(new VertexNormalsHelper(mesh, len, 0xff3366));
     }
     if (this.showBounds) this.helpers.add(new THREE.Box3Helper(new THREE.Box3().setFromObject(b.group), 0x3366ff));
+  }
+
+  /** Collision primitives (green), the triangle mesh where that is the collider, and the spine (orange). */
+  private addCollisionHelpers(b: BuiltObject): void {
+    const r = this.result;
+    const mat = new THREE.LineBasicMaterial({ color: 0x00b36b });
+    const shapes = r?.collision;
+    if (!shapes) {
+      for (const mesh of b.meshes) this.helpers.add(new THREE.LineSegments(new THREE.WireframeGeometry(mesh.geometry), mat));
+    } else {
+      for (const c of shapes) {
+        if (c.kind === 'triangle-mesh') {
+          const mesh = b.meshes.find((m) => m.name === c.partId);
+          if (mesh) this.helpers.add(new THREE.LineSegments(new THREE.WireframeGeometry(mesh.geometry), mat));
+        } else if (c.kind === 'sphere') {
+          const g = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.SphereGeometry(c.radius, 16, 10)), mat);
+          g.position.set(...c.center);
+          this.helpers.add(g);
+        } else if (c.kind === 'capsule') {
+          const a = new THREE.Vector3(...c.a), e = new THREE.Vector3(...c.b);
+          const len = a.distanceTo(e);
+          const g = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.CapsuleGeometry(c.radius, len, 2, 8)), mat);
+          g.position.copy(a).add(e).multiplyScalar(0.5);
+          if (len > 1e-9) g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), e.clone().sub(a).normalize());
+          this.helpers.add(g);
+        } else if (c.kind === 'convex-hull') {
+          const pts: THREE.Vector3[] = [];
+          for (let i = 0; i < c.points.length; i += 3) pts.push(new THREE.Vector3(c.points[i], c.points[i + 1], c.points[i + 2]));
+          try { this.helpers.add(new THREE.LineSegments(new THREE.EdgesGeometry(new ConvexGeometry(pts)), mat)); } catch { /* degenerate hull */ }
+        }
+      }
+    }
+    for (const sp of r?.spines ?? []) {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < sp.points.length; i += 3) pts.push(new THREE.Vector3(sp.points[i], sp.points[i + 1], sp.points[i + 2]));
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xff8a00, depthTest: false }));
+      line.renderOrder = 11;
+      this.helpers.add(line);
+    }
   }
 
   setProjection(kind: 'perspective' | 'orthographic'): void {
@@ -259,4 +341,23 @@ function makeComMarker(): THREE.Group {
     g.add(l);
   }
   return g;
+}
+
+function textSprite(text: string): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 96;
+  const g = c.getContext('2d')!;
+  g.font = '600 44px system-ui, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  const w = Math.min(500, g.measureText(text).width + 40);
+  g.fillRect((512 - w) / 2, 8, w, 80);
+  g.fillStyle = '#1f2a37';
+  g.fillText(text, 256, 50);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  sp.scale.set(1, 96 / 512, 1);
+  sp.renderOrder = 12;
+  return sp;
 }

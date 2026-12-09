@@ -1,5 +1,6 @@
 // Debug test gallery: representative drawings defined as code (exact, reviewable, deterministic).
-import type { ConversionSettings, DrawOp, DrawingDocument, Point, RasterImage, RGBA } from '../types';
+import type { ConversionMethod, ConversionSettings, DrawOp, DrawingDocument, Point, RasterImage, RGBA } from '../types';
+import quickdraw from './quickdraw-fixtures.json';
 
 export interface GalleryExpectation {
   ok: boolean;
@@ -9,6 +10,10 @@ export interface GalleryExpectation {
   codes?: string[];
   /** Every part should be a closed, valid solid. */
   closed?: boolean;
+  /** Method reconstruct() should end up using (category items). */
+  method?: ConversionMethod;
+  /** The result should be a hollow container. */
+  hollow?: boolean;
 }
 
 export interface GalleryItem {
@@ -20,6 +25,10 @@ export interface GalleryItem {
   assets?: Record<string, RasterImage>;
   /** Optional settings adjustments (e.g. background key for an imported photo). */
   configure?: (s: ConversionSettings) => ConversionSettings;
+  /** Category for reconstruct(); items without one are plain convert() cases. */
+  category?: string;
+  /** 'reconstruction' items demonstrate category-aware methods. */
+  group?: 'engine' | 'reconstruction' | 'quickdraw';
   expect: GalleryExpectation;
 }
 
@@ -254,5 +263,121 @@ export function buildGallery(): GalleryItem[] {
     configure: (s) => ({ ...s, extraction: { ...s.extraction, backgroundKey: { color: [242, 242, 238, 255], tolerance: 40, connectedToBorderOnly: false } } }),
     expect: { ok: true, components: 1, holes: 0, closed: true } });
 
+  addReconstruction(add);
   return items;
+}
+
+/** Wobbles a polyline like an unsteady hand (deterministic). */
+function wobble(points: Point[], amp: number, seed: number): Point[] {
+  const rnd = lcg(seed);
+  let ox = 0, oy = 0;
+  return points.map((p) => {
+    ox = ox * 0.7 + (rnd() - 0.5) * amp; oy = oy * 0.7 + (rnd() - 0.5) * amp;
+    return P(p.x + ox, p.y + oy);
+  });
+}
+
+function ringPts(cx: number, cy: number, rx: number, ry: number, n = 64, a0 = 0, a1 = Math.PI * 2): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i <= n; i++) { const t = a0 + ((a1 - a0) * i) / n; out.push(P(cx + rx * Math.cos(t), cy + ry * Math.sin(t))); }
+  return out;
+}
+
+/** Symmetric outline from [y, halfWidth] pairs, top to bottom. */
+function profile(cx: number, half: [number, number][]): Point[] {
+  return [...half.map(([y, w]) => P(cx + w, y)), ...half.slice().reverse().map(([y, w]) => P(cx - w, y))];
+}
+
+const CREAM: RGBA = [245, 232, 200, 255];
+const WHITE: RGBA = [255, 255, 255, 255];
+const PINK: RGBA = [240, 150, 170, 255];
+const DARKGREEN: RGBA = [30, 120, 60, 255];
+
+function addReconstruction(add: (it: GalleryItem) => void): void {
+  const R = (id: string, name: string, description: string, category: string, ops: Omit<DrawOp, 'id'>[], expect: GalleryExpectation, preset: 'assisted' | 'faithful' = 'assisted') =>
+    add({ id, name, description, preset, category, group: 'reconstruction', document: doc(ops), expect });
+
+  // Round
+  R('basketball', 'Basketball', 'Orange ball with seams: recognised as a basketball it becomes a true sphere.', 'basketball',
+    [polygon(wobble(ringPts(300, 300, 200, 196, 72), 5, 3), ORANGE, BLACK, 7),
+      stroke(wobble([P(110, 300), P(490, 300)], 3, 4), 7), stroke(wobble(ringPts(300, 300, 60, 196, 24, -Math.PI / 2, Math.PI / 2), 3, 5), 7),
+      stroke(wobble(ringPts(300, 300, 60, 196, 24, Math.PI / 2, Math.PI * 1.5), 3, 6), 7)],
+    { ok: true, closed: true, method: 'sphere' });
+  R('imperfect-circle', 'Imperfect circle (outline)', 'A shaky outline-only circle with a small gap: filled, then made round.', 'basketball',
+    [stroke(wobble(ringPts(300, 310, 190, 180, 60, 0.02, Math.PI * 2 - 0.01), 7, 11), 9)],
+    { ok: true, closed: true, method: 'sphere' });
+  R('baseball', 'Baseball', 'White ball with red stitches.', 'baseball',
+    [ellipse(300, 300, 170, 170, WHITE, BLACK, 6), stroke(ringPts(40, 300, 150, 110, 20, -0.75, 0.75), 6, RED), stroke(ringPts(560, 300, 150, 110, 20, Math.PI - 0.75, Math.PI + 0.75), 6, RED)],
+    { ok: true, closed: true, method: 'sphere' });
+  R('orange', 'Orange with a leaf', 'Lumpy orange with a leaf: too irregular for a sphere, so the planner falls back and says why.', 'orange',
+    [polygon(lumpy(300, 330, 190), ORANGE), polygon([P(300, 150), P(380, 90), P(420, 120), P(330, 160)], DARKGREEN)],
+    { ok: true, closed: true });
+  R('egg', 'Egg', 'Egg with a narrow top: the drawn profile is kept.', 'egg',
+    [polygon(profile(300, Array.from({ length: 33 }, (_, i) => { const t = i / 32, s = 2 * t - 1; return [90 + 415 * t, Math.max(2, 148 * Math.sqrt(Math.max(0, 1 - s * s)) * (1 + 0.16 * s))] as [number, number]; })), CREAM, BLACK, 5)],
+    { ok: true, closed: true, method: 'ellipsoid' });
+  R('watermelon', 'Watermelon', 'Striped oval melon lying on its side.', 'watermelon',
+    [ellipse(300, 300, 240, 150, GREEN, DARKGREEN, 8), ...[-120, -40, 40, 120].map((dx) => stroke(wobble([P(300 + dx * 0.8, 165), P(300 + dx, 300), P(300 + dx * 0.8, 435)], 3, 20 + dx), 14, DARKGREEN))],
+    { ok: true, closed: true, method: 'ellipsoid' });
+  // Rotational
+  R('bottle-3d', 'Bottle', 'The Phase 1 bottle, now rotational.', 'bottle',
+    [polygon([P(270, 60), P(330, 60), P(330, 120), P(340, 150), P(400, 220), P(410, 260), P(410, 520), P(400, 540),
+      P(200, 540), P(190, 520), P(190, 260), P(200, 220), P(260, 150), P(270, 120)], GREEN, BLACK, 5)],
+    { ok: true, closed: true, method: 'lathe' }, 'faithful');
+  R('vase', 'Vase', 'Curvy vase with a painted band.', 'vase',
+    [polygon(profile(300, [[70, 70], [100, 60], [160, 55], [230, 110], [330, 150], [430, 120], [500, 80], [530, 85]]), BLUE, BLACK, 5),
+      stroke([P(170, 330), P(430, 330)], 20, YELLOW)],
+    { ok: true, closed: true, method: 'lathe' });
+  R('cup', 'Cup', 'Tapered cup: a hollow container with a real cavity.', 'cup',
+    [polygon(profile(300, [[150, 150], [470, 105]]), RED, BLACK, 6), stroke([P(160, 200), P(440, 200)], 12, WHITE)],
+    { ok: true, closed: true, method: 'lathe', hollow: true });
+  R('mug-handle', 'Mug with handle', 'Mug and handle: the body is hollow; the handle is reported as not revolved.', 'mug',
+    [polygon(profile(260, [[160, 120], [470, 120]]), BLUE, BLACK, 6), stroke([P(370, 220), P(470, 240), P(475, 360), P(370, 400)], 34, BLUE)],
+    { ok: true, closed: true, method: 'lathe', hollow: true, codes: ['FEATURES_NOT_REVOLVED'] });
+  R('bowl', 'Bowl', 'Wide shallow bowl.', 'bowl',
+    [polygon(ringPts(300, 250, 230, 210, 32, 0, Math.PI), YELLOW, BLACK, 6)],
+    { ok: true, closed: true, method: 'lathe', hollow: true });
+  // Organic
+  R('cloud', 'Cloud', 'Puffy cloud: organic inflation.', 'cloud',
+    [ellipse(200, 330, 110, 90, WHITE, BLUE, 6), ellipse(300, 260, 120, 110, WHITE, BLUE, 6), ellipse(410, 320, 110, 95, WHITE, BLUE, 6), ellipse(300, 360, 170, 70, WHITE, BLUE, 6),
+      ellipse(200, 330, 104, 84, WHITE), ellipse(300, 260, 114, 104, WHITE), ellipse(410, 320, 104, 89, WHITE), ellipse(300, 360, 164, 64, WHITE)],
+    { ok: true, closed: true, method: 'inflate' });
+  R('teddy', 'Teddy bear', 'Head, ears, body, arms and legs of overlapping blobs.', 'teddy-bear',
+    [ellipse(300, 380, 120, 140, BROWN), ellipse(300, 190, 95, 85, BROWN), ellipse(225, 120, 35, 35, BROWN), ellipse(375, 120, 35, 35, BROWN),
+      ellipse(180, 340, 45, 85, BROWN, null, 0, 0.5), ellipse(420, 340, 45, 85, BROWN, null, 0, -0.5), ellipse(235, 510, 55, 45, BROWN), ellipse(365, 510, 55, 45, BROWN),
+      ellipse(300, 215, 35, 25, CREAM), ellipse(265, 175, 9, 11, BLACK), ellipse(335, 175, 9, 11, BLACK), ellipse(300, 205, 12, 9, BLACK), ellipse(300, 400, 70, 80, CREAM)],
+    { ok: true, closed: true, method: 'inflate', codes: [] });
+  R('fish-3d', 'Fish (organic)', 'The Phase 1 fish, inflated: round body, thin fins and tail.', 'fish',
+    [ellipse(270, 300, 190, 110, ORANGE), polygon([P(430, 300), P(560, 200), P(540, 300), P(560, 400)], ORANGE), polygon([P(240, 200), P(320, 140), P(340, 210)], ORANGE),
+      ellipse(160, 280, 18, 18, WHITE), ellipse(160, 280, 8, 8, BLACK),
+      stroke([P(260, 210), P(240, 300), P(260, 390)], 14, WHITE), stroke([P(320, 205), P(300, 300), P(320, 395)], 14, WHITE)],
+    { ok: true, closed: true, method: 'inflate', codes: ['ANATOMY_NOT_AVAILABLE'] });
+  R('irregular-fruit', 'Irregular fruit', 'Lumpy strawberry with seeds.', 'strawberry',
+    [polygon(wobble([...ringPts(300, 250, 170, 120, 24, Math.PI, Math.PI * 2), P(420, 330), P(300, 520), P(180, 330)], 10, 31), PINK, RED, 6),
+      ...[0, 1, 2, 3, 4, 5].map((i) => ellipse(230 + (i % 3) * 70, 290 + Math.floor(i / 3) * 80, 6, 9, YELLOW)), polygon([P(230, 150), P(300, 110), P(370, 150), P(300, 175)], DARKGREEN)],
+    { ok: true, closed: true, method: 'inflate' });
+  // Flexible
+  R('snake-straight', 'Straight snake', 'A straight thick stroke with a head.', 'snake',
+    [stroke(wobble([P(80, 300), P(300, 296), P(520, 304)], 4, 41), 46, GREEN), ellipse(80, 300, 34, 30, GREEN), ellipse(70, 292, 5, 5, BLACK)],
+    { ok: true, closed: true, method: 'tube' });
+  R('snake-curved', 'Curved snake', 'S-shaped snake with stripes.', 'snake',
+    [stroke(Array.from({ length: 40 }, (_, i) => P(70 + i * 12, 300 + 120 * Math.sin(i / 6))), 52, GREEN),
+      ...[6, 14, 22, 30].map((i) => stroke([P(60 + i * 12, 270 + 120 * Math.sin(i / 6)), P(80 + i * 12, 330 + 120 * Math.sin(i / 6))], 10, YELLOW))],
+    { ok: true, closed: true, method: 'tube' });
+  R('snake-coiled', 'Coiled snake', 'A loose spiral: the coils do not touch.', 'snake',
+    [stroke(Array.from({ length: 90 }, (_, i) => { const t = i / 89 * Math.PI * 4.2; const r = 30 + 17 * t; return P(300 + r * Math.cos(t), 300 + r * Math.sin(t)); }), 34, GREEN)],
+    { ok: true, closed: true, method: 'tube' });
+  R('worm', 'Worm', 'Short, wiggly, pink.', 'worm',
+    [stroke(wobble(Array.from({ length: 20 }, (_, i) => P(150 + i * 16, 300 + 40 * Math.sin(i / 2.5))), 4, 51), 40, PINK)],
+    { ok: true, closed: true, method: 'tube' });
+
+  // Real drawings by Quick, Draw! players (held-out data, Google, CC BY 4.0): rough, often open outlines.
+  const qd = quickdraw as unknown as Record<string, [number[], number[]][][]>;
+  const catOf: Record<string, string> = { 'soccer ball': 'soccer-ball', 'light bulb': 'light-bulb' };
+  for (const [label, drawings] of Object.entries(qd)) {
+    drawings.forEach((d, n) => {
+      const ops = d.map(([xs, ys]) => stroke(xs.map((x, i) => P(60 + x * 1.88, 60 + ys[i] * 1.88)), 8));
+      add({ id: `qd-${label.replace(/ /g, '-')}-${n + 1}`, name: `Quick, Draw! ${label} #${n + 1}`, description: `A real player's ${label} from the Quick, Draw! dataset.`,
+        preset: 'assisted', group: 'quickdraw', category: catOf[label] ?? label, document: doc(ops), expect: { ok: true } });
+    });
+  }
 }

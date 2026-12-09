@@ -1,4 +1,5 @@
 import type { ConversionResult, ConversionSettings, DrawingDocument, Layer, RasterImage, RGBA } from '../engine';
+import type { Recognition } from '../recognition';
 import { createDocument, defaultSettings } from '../engine';
 
 export type Tool = 'brush' | 'eraser' | 'line' | 'rect' | 'ellipse' | 'polygon' | 'fill';
@@ -32,6 +33,14 @@ export class LabState {
   };
   overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false };
   autoConvert = true;
+  /**
+   * How the method is chosen. 'auto': from the category (the player's choice, else recognition);
+   * 'manual': settings.method exactly as set.
+   */
+  recon: { selection: 'auto' | 'manual'; recognize: boolean; category: string | null } = { selection: 'auto', recognize: true, category: null };
+  /** Latest recognition of the drawing (null = not run / unavailable). */
+  recognition: Recognition | null = null;
+  recognizerStatus: 'loading' | 'ready' | 'unavailable' = 'loading';
   result: ConversionResult | null = null;
   converting = false;
   lastError: string | null = null;

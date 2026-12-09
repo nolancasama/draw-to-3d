@@ -1,4 +1,4 @@
-import { buildGallery, convert, defaultSettings, type ConversionResult, type GalleryItem } from '../../src/engine';
+import { buildGallery, convert, defaultSettings, reconstruct, type ConversionResult, type GalleryItem } from '../../src/engine';
 
 export function settingsFor(g: GalleryItem, quality: 'low' | 'medium' | 'high' = 'medium') {
   const s = defaultSettings(g.preset, quality);
@@ -6,7 +6,8 @@ export function settingsFor(g: GalleryItem, quality: 'low' | 'medium' | 'high' =
 }
 
 export function convertItem(g: GalleryItem, opts: { debug?: boolean; quality?: 'low' | 'medium' | 'high' } = {}): ConversionResult {
-  return convert({ drawing: g.document, assets: g.assets, settings: settingsFor(g, opts.quality), debug: opts.debug });
+  const req = { drawing: g.document, assets: g.assets, settings: settingsFor(g, opts.quality), debug: opts.debug };
+  return g.category ? reconstruct({ ...req, category: g.category }) : convert(req);
 }
 
 export function item(id: string): GalleryItem {

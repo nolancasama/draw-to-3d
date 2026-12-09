@@ -42,7 +42,7 @@ describe('project files', () => {
     const p = parseProject(json);
     expect(p.ok).toBe(true);
     if (!p.ok) return;
-    expect(p.project.settings.method.depth).toBe(0.3);
+    expect((p.project.settings.method as { depth: number }).depth).toBe(0.3);
     expect(p.project.settings.method.method).toBe('extrude');
     expect(p.project.settings.extraction.alphaThreshold).toBe(128);
   });
@@ -67,7 +67,7 @@ describe('engine data export', () => {
   test('convexity flag: square block is convex, star is not', () => {
     const sq = toEngineData(convert({ drawing: item('square').document, settings: defaultSettings('faithful') }));
     const st = toEngineData(convert({ drawing: item('star').document, settings: defaultSettings('faithful') }));
-    expect(sq.collision[0].convex).toBe(true);
-    expect(st.collision[0].convex).toBe(false);
+    expect(sq.collision[0]).toMatchObject({ kind: 'triangle-mesh', convex: true });
+    expect(st.collision[0]).toMatchObject({ kind: 'triangle-mesh', convex: false });
   });
 });
