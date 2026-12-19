@@ -164,6 +164,7 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
     inferred: r.ok ? inferredFor(r, usedSettings) : [],
     capabilities: { hollow, capacityM3: capacity, spine, articulated: false },
     animationReadiness: spine ? 'spine' : 'static',
+    anatomy: category?.anatomy ? 'unsupported' : null,
     registryVersion: REGISTRY_VERSION, classifier,
   };
   return r;

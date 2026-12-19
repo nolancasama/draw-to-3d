@@ -21,8 +21,12 @@
  *   Adapters must set texture.flipY = false (Three.js) accordingly.
  */
 
-/** 2 (2026-12-09): collision primitives, spines, reconstruction info, new methods. */
-export const ENGINE_FORMAT_VERSION = 2;
+/**
+ * 2 (2026-12-09): collision primitives, spines, reconstruction info, new methods.
+ * 3 (2026-12-19): anatomical multipart reconstruction (AnatomyInfo, MeshPart.anatomyId,
+ *   articulated/rig readiness). Additive: v2 consumers keep working.
+ */
+export const ENGINE_FORMAT_VERSION = 3;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -281,6 +285,8 @@ export interface MeshPart {
   properties: PhysicalProperties;
   /** Hollow containers only: volume of the open interior cavity, m³. */
   capacity?: number;
+  /** Anatomical reconstruction only: the AnatomyPart.id this mesh belongs to. */
+  anatomyId?: string;
 }
 
 /**
@@ -347,6 +353,93 @@ export interface DebugStages {
   simplifiedContours: Contour[];
   /** 2D triangulation of each component's cap, document px. */
   capTriangulations: { componentIndex: number; positions: Float32Array; indices: Uint32Array }[];
+  /** Anatomical reconstruction only (reconstruct() with debug): the 2D segmentation. */
+  anatomy?: AnatomyDebug;
+}
+
+/** 2D segmentation behind an AnatomyInfo, for the lab's debug views. */
+export interface AnatomyDebug {
+  /**
+   * Region label per analysis pixel (same grid and maskScale as repairedMask):
+   * 0 = not part of any region, i = AnatomyDebug.regions[i - 1].
+   */
+  labels: { width: number; height: number; data: Uint16Array };
+  regions: {
+    /** AnatomyPart.id this region became, or null if it was absorbed or treated as decoration. */
+    partId: string | null;
+    /** Outer ring of the region, xy pairs, document px. */
+    outline: Float32Array;
+    areaPx: number;
+    /** How the region was found. */
+    cue: 'ink-enclosed' | 'constriction' | 'whole' | 'remainder';
+  }[];
+  /** Marks kept as surface detail (eyes, stripes, spots), document px boxes [x, y, w, h]. */
+  decorations: { kind: 'eye' | 'marking'; box: [number, number, number, number] }[];
+  /** Ink pixels removed from the texture because they were reconstructed as part boundaries. */
+  boundaryInkPx: number;
+}
+
+// ─── Anatomical reconstruction ──────────────────────────────────────────────
+
+/** Body plans. Only those listed in ANATOMY_FAMILIES_IMPLEMENTED (anatomy/) build parts. */
+export type AnatomyFamily = 'quadruped' | 'bird' | 'fish' | 'serpentine' | 'upright' | 'elephant' | 'insect';
+
+export type AnatomyRole =
+  | 'torso' | 'head' | 'neck' | 'leg' | 'arm' | 'ear' | 'muzzle' | 'beak' | 'tail'
+  | 'wing' | 'fin' | 'trunk' | 'segment' | 'body';
+
+/** Which way the drawn animal faces the viewer. */
+export type AnatomyView = 'side-left' | 'side-right' | 'front' | 'unknown';
+
+/**
+ * Joint limits in the part's local frame (see AnatomyPart.rotation).
+ * hinge: rotation about `axis` within [minDeg, maxDeg]. ball: swing cone + twist about local +Y.
+ */
+export type JointConstraint =
+  | { kind: 'fixed' }
+  | { kind: 'hinge'; axis: Vec3; minDeg: number; maxDeg: number }
+  | { kind: 'ball'; swingDeg: number; twistDeg: number };
+
+/** One anatomical part: a mesh plus the rig data a procedural animator needs. */
+export interface AnatomyPart {
+  /** Stable, readable: 'torso', 'head', 'leg-front-near', 'leg-back-far', 'ear-left', 'tail', ... */
+  id: string;
+  role: AnatomyRole;
+  /** MeshPart.id of this part's geometry. */
+  meshPartId: string;
+  /** AnatomyPart.id of the parent, null for the root (the torso). */
+  parent: string | null;
+  /** Joint position in the rest pose, world metres. The part rotates about this point. */
+  pivot: Vec3;
+  /** Point on the parent's surface the part attaches to, world metres (null for the root). */
+  attach: Vec3 | null;
+  /**
+   * Rest orientation of the part's local frame as a unit quaternion [x, y, z, w].
+   * Local +Y runs from the pivot along the part, away from the parent; local +Z is the
+   * world +Z (toward the viewer) made orthogonal.
+   */
+  rotation: [number, number, number, number];
+  /** Length along local +Y from the pivot to the far end, metres. */
+  length: number;
+  joint: JointConstraint;
+  /** 'drawn' = segmented from the drawing; 'inferred' = hidden anatomy added (e.g. far legs). */
+  source: 'drawn' | 'inferred';
+  /** Method used for this part's geometry. */
+  method: ConversionMethod;
+  /** 0..1, how sure the segmentation and labelling are about this part. */
+  confidence: number;
+}
+
+export interface AnatomyInfo {
+  family: AnatomyFamily;
+  view: AnatomyView;
+  /** full = template matched; partial = some parts labelled, the rest kept in the torso; */
+  status: 'full' | 'partial';
+  /** 0..1 overall. Below the planner's threshold the result falls back to organic inflation. */
+  confidence: number;
+  parts: AnatomyPart[];
+  /** Plain statements of what was inferred (hidden legs, depth placement, ...). */
+  inferred: string[];
 }
 
 export interface Diagnostics {
@@ -400,6 +493,8 @@ export interface ConversionResult {
   spines?: SpineData[];
   /** Filled by reconstruct() (category-aware planner); absent for plain convert(). */
   reconstruction?: ReconstructionInfo;
+  /** Anatomical multipart reconstruction; absent when it was not attempted or fell back. */
+  anatomy?: AnatomyInfo;
 }
 
 // ─── Category-aware reconstruction ──────────────────────────────────────────
@@ -431,9 +526,19 @@ export interface ReconstructionInfo {
   fallbacks: { method: ConversionMethod; reason: string }[];
   /** Plain statements of what was inferred rather than drawn. */
   inferred: string[];
-  capabilities: { hollow: boolean; capacityM3: number | null; spine: boolean; articulated: false };
-  /** What a downstream animation system can rely on. 'spine' = a SpineData chain is present. */
-  animationReadiness: 'static' | 'spine';
+  capabilities: { hollow: boolean; capacityM3: number | null; spine: boolean; articulated: boolean };
+  /**
+   * What a downstream animation system can rely on. 'spine' = a SpineData chain is present;
+   * 'rig' = ConversionResult.anatomy holds a part hierarchy with pivots and joint limits.
+   */
+  animationReadiness: 'static' | 'spine' | 'rig';
+  /**
+   * Anatomy attempt: 'built' = result.anatomy is present; 'fallback' = segmentation was unreliable and
+   * the single-body chain was used (reason in diagnostics, code ANATOMY_FALLBACK); 'unsupported' = the
+   * category's family has no template yet (ANATOMY_NOT_AVAILABLE); 'off' = disabled by the request;
+   * null = category has no anatomy.
+   */
+  anatomy: 'built' | 'fallback' | 'unsupported' | 'off' | null;
   registryVersion: number;
   classifier: string | null;
 }
@@ -467,5 +572,6 @@ export interface EngineDataFile {
   collision: CollisionShape[];
   spines?: SpineData[];
   reconstruction?: ReconstructionInfo;
+  anatomy?: AnatomyInfo;
   diagnostics: Omit<Diagnostics, 'stages'>;
 }

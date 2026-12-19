@@ -258,3 +258,52 @@ asked for no Codex.
 - **Single-object methods** (sphere, ellipsoid, lathe, tube) use the main part
   when it is at least 80% of the area. Small marks that are dropped are
   disclosed as a `method-main-part` repair. Otherwise METHOD_UNSUITABLE.
+
+## 2026-12-19 — Anatomical multipart reconstruction (plan review)
+
+The "Animal anatomy reconstruction" plan was reviewed before it was built and
+accepted with changes. Not integrated into Magic Stationery.
+
+**Accepted.**
+- Deterministic geometric analysis, no new AI model. Categories come from the
+  existing registry (host, player, or the bundled classifier).
+- Templates are structural guidance, never geometry: every part's shape comes
+  from its drawn region, so oversized heads and stubby legs survive.
+- Part-specific geometry reuses the existing builders: inflation for torso,
+  head, ears and muzzle; tube sweeps for legs and tail.
+- Rig metadata per part (id, parent, pivot, attach point, rest rotation, length,
+  joint limits), all debug views, and fallback to organic inflation.
+
+**Modified.**
+- **Only the quadruped family is built in this phase** (dog and cat first; the
+  other registry quadrupeds inherit it). The other six families (bird, fish,
+  serpentine, upright, elephant, insect) are named in the contract and report
+  ANATOMY_NOT_AVAILABLE. Why: the plan itself says to extend after the
+  architecture is validated. Seven half-tested templates would hide whether the
+  pipeline works. The registry's `anatomy` field moves to these family names.
+- **Segmentation cues, in order.**
+  1. Ink-enclosed regions: background areas inside the outline that are closed
+     off by drawn lines. A head circle touching a body circle gives two such
+     regions, which is exactly the "line across the surface" case.
+  2. Silhouette constrictions: necks in the distance field, which separate legs,
+     tail and head on a continuous filled silhouette.
+  Colour is used only to classify decoration (small marks inside one region),
+  never as a part boundary. Why: children colour across parts and stripe
+  bodies.
+- **Joins are overlapping closed parts, not one blended mesh.** A part's
+  thickness ignores its cut edge, so it does not pinch to zero there, and it
+  extends into its parent by an overlap. Rejected: an SDF smooth union with
+  marching cubes. It costs too much on an N100 Chromebook and fuses the parts,
+  which the planned animation needs to keep separate.
+- **Hidden legs.** Far-side legs are added only for a side view that shows two
+  or fewer legs. They are placed behind the near legs in depth, tagged
+  `source: 'inferred'`, listed in `inferred`, and can be turned off. A front view
+  never gets duplicated legs.
+- **Fallback.** Overall confidence below 0.5 (`ANATOMY_MIN_CONFIDENCE`) falls back
+  to the single-body chain (ANATOMY_FALLBACK, with the reason). Partially
+  recognised anatomy (for example legs found but no head) builds what it found
+  and keeps the rest in the torso (`status: 'partial'`).
+- **Contract version 3, additive.** It adds `ConversionResult.anatomy`,
+  `MeshPart.anatomyId`, `DebugStages.anatomy`, `articulated: boolean`,
+  `animationReadiness: 'rig'` and `ReconstructionInfo.anatomy`. The seam between
+  2D analysis and 3D building is `src/engine/anatomy/layout.ts`.
