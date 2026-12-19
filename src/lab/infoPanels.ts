@@ -41,7 +41,7 @@ export function renderResults(host: HTMLElement, state: LabState): void {
     const src: Record<string, string> = { manual: 'chosen by hand', external: 'object chosen', recognized: 'recognised', unrecognized: 'not recognised' };
     const rows: [string, string][] = [
       ['Object', rc.categoryName ? `${esc(rc.categoryName)} (${src[rc.source]}${rc.source === 'recognized' && rc.confidence !== null ? `, ${Math.round(rc.confidence * 100)}%` : ''})` : esc(src[rc.source])],
-      ['Method', rc.requestedMethod === rc.usedMethod ? esc(rc.usedMethod) : `${esc(rc.usedMethod)} <span class="fail">(wanted ${esc(rc.requestedMethod)})</span>`],
+      ['Method', d.messages.some(m => m.code === 'MULTIPART_RECONSTRUCTION') ? 'Multipart reconstruction' : rc.requestedMethod === rc.usedMethod ? esc(rc.usedMethod) : `${esc(rc.usedMethod)} <span class="fail">(wanted ${esc(rc.requestedMethod)})</span>`],
       ['Hollow', rc.capabilities.hollow ? `yes, holds ${((rc.capabilities.capacityM3 ?? 0) * 1e6).toFixed(0)} ml` : 'no'],
       ['Animation', rc.animationReadiness === 'spine' ? 'spine (segment chain)' : 'static (no skeleton)'],
       ['Collision', esc(summarizeCollision(r))],

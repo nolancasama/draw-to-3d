@@ -4,6 +4,7 @@ import { lab, openLab } from '../e2e/lab';
 
 const ITEMS = [
   'basketball', 'baseball', 'egg', 'watermelon', 'bottle-3d', 'vase', 'cup', 'mug-handle', 'bowl',
+  'apple-stem', 'apple-leaf', 'mushroom-parts', 'snowman-parts',
   'cloud', 'teddy', 'fish-3d', 'irregular-fruit', 'snake-curved', 'snake-coiled', 'worm',
   'qd-cup-1', 'qd-teddy-bear-1', 'qd-snake-1', 'qd-light-bulb-1',
 ];

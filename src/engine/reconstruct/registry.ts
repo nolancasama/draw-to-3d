@@ -3,11 +3,13 @@
 // No gameplay behaviour lives here.
 import type { ConversionMethod } from '../types';
 
-export const REGISTRY_VERSION = 1;
+export const REGISTRY_VERSION = 2;
 
 export type FamilyId = 'flat' | 'beveled' | 'sphere' | 'ellipsoid' | 'rotational' | 'container' | 'organic' | 'tube';
 /** Anatomy the category will need once anatomical reconstruction exists. Metadata only today. */
 export type AnatomyType = 'quadruped' | 'aquatic' | 'winged' | 'multi-legged' | 'humanoid';
+/** Reusable multipart layout; optional, so unconfigured categories keep the existing chain. */
+export type StructureId = 'fruit-top' | 'root-top' | 'cap-stalk' | 'stacked-round';
 
 export interface MethodStep {
   method: ConversionMethod;
@@ -40,6 +42,7 @@ export interface CategoryDefinition {
   /** Typical longest dimension in metres. Metadata for hosts; never applied automatically. */
   typicalSizeM?: number;
   anatomy?: AnatomyType;
+  structure?: StructureId;
   /** Free-form suggestion for material/appearance (metadata). */
   material?: string;
 }
@@ -73,7 +76,7 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   c('basketball', 'Basketball', 'sphere', { densityKgPerM3: 85, typicalSizeM: 0.24, material: 'rubber' }),
   c('soccer-ball', 'Soccer ball', 'sphere', { labels: ['soccer ball'], densityKgPerM3: 75, typicalSizeM: 0.22, material: 'leather' }),
   c('baseball', 'Baseball', 'sphere', { densityKgPerM3: 700, typicalSizeM: 0.074, material: 'leather' }),
-  c('orange', 'Orange', 'sphere', { labels: [], densityKgPerM3: 900, typicalSizeM: 0.08, material: 'fruit' }),
+  c('orange', 'Orange', 'sphere', { labels: [], densityKgPerM3: 900, typicalSizeM: 0.08, material: 'fruit', structure: 'fruit-top' }),
   c('blueberry', 'Blueberry', 'sphere', { densityKgPerM3: 1050, typicalSizeM: 0.012, material: 'fruit' }),
   c('smiley-face', 'Smiley face', 'sphere', { labels: ['smiley face'], densityKgPerM3: 300 }),
   c('sun', 'Sun', 'organic', { params: { thickness: 0.6 } }),
@@ -81,10 +84,10 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   c('egg', 'Egg', 'ellipsoid', { labels: [], params: { profile: 'drawn', axis: 'principal' }, densityKgPerM3: 1030, typicalSizeM: 0.06, material: 'shell' }),
   c('watermelon', 'Watermelon', 'ellipsoid', { params: { depthRatio: 0.95 }, densityKgPerM3: 960, typicalSizeM: 0.35, material: 'fruit' }),
   c('potato', 'Potato', 'ellipsoid', { params: { depthRatio: 0.75 }, densityKgPerM3: 1080, typicalSizeM: 0.1, material: 'vegetable' }),
-  c('pear', 'Pear', 'ellipsoid', { params: { axis: 'vertical' }, densityKgPerM3: 1000, typicalSizeM: 0.1, material: 'fruit' }),
-  c('apple', 'Apple', 'ellipsoid', { params: { axis: 'vertical' }, densityKgPerM3: 850, typicalSizeM: 0.08, material: 'fruit' }),
+  c('pear', 'Pear', 'ellipsoid', { params: { axis: 'vertical' }, densityKgPerM3: 1000, typicalSizeM: 0.1, material: 'fruit', structure: 'fruit-top' }),
+  c('apple', 'Apple', 'ellipsoid', { params: { axis: 'vertical' }, densityKgPerM3: 850, typicalSizeM: 0.08, material: 'fruit', structure: 'fruit-top' }),
   c('onion', 'Onion', 'ellipsoid', { params: { axis: 'vertical' }, densityKgPerM3: 950, typicalSizeM: 0.08 }),
-  c('carrot', 'Carrot', 'ellipsoid', { densityKgPerM3: 1030, typicalSizeM: 0.18 }),
+  c('carrot', 'Carrot', 'ellipsoid', { densityKgPerM3: 1030, typicalSizeM: 0.18, structure: 'root-top' }),
   c('hot-dog', 'Hot dog', 'ellipsoid', { labels: ['hot dog'], params: { depthRatio: 0.7 }, densityKgPerM3: 1000 }),
   c('lemon', 'Lemon', 'ellipsoid', { labels: [], densityKgPerM3: 950, typicalSizeM: 0.07 }),
   // Rotational
@@ -94,7 +97,7 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   c('candle', 'Candle', 'rotational', { densityKgPerM3: 900, material: 'wax' }),
   c('ice-cream', 'Ice cream', 'rotational', { labels: ['ice cream'], densityKgPerM3: 600 }),
   c('cake', 'Cake', 'rotational', { densityKgPerM3: 500 }),
-  c('mushroom', 'Mushroom', 'rotational', { densityKgPerM3: 900 }),
+  c('mushroom', 'Mushroom', 'rotational', { densityKgPerM3: 900, structure: 'cap-stalk' }),
   c('hat', 'Hat', 'rotational', { densityKgPerM3: 200, material: 'felt' }),
   c('pencil', 'Pencil', 'rotational', { params: { axis: 'principal' }, densityKgPerM3: 600, typicalSizeM: 0.18, material: 'wood' }),
   c('crayon', 'Crayon', 'rotational', { params: { axis: 'principal' }, densityKgPerM3: 900, material: 'wax' }),
@@ -141,8 +144,8 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   c('octopus', 'Octopus', 'organic', { params: { thickness: 0.6 }, anatomy: 'multi-legged', densityKgPerM3: 1040 }),
   c('teddy-bear', 'Teddy bear', 'organic', { labels: ['teddy-bear'], params: { thickness: 0.75 }, densityKgPerM3: 150, material: 'plush' }),
   c('cloud', 'Cloud', 'organic', { params: { thickness: 0.7 }, densityKgPerM3: 5 }),
-  c('snowman', 'Snowman', 'organic', { params: { thickness: 0.9 }, densityKgPerM3: 400 }),
-  c('strawberry', 'Strawberry', 'organic', { params: { thickness: 0.8 }, densityKgPerM3: 950 }),
+  c('snowman', 'Snowman', 'organic', { params: { thickness: 0.9 }, densityKgPerM3: 400, structure: 'stacked-round' }),
+  c('strawberry', 'Strawberry', 'organic', { params: { thickness: 0.8 }, densityKgPerM3: 950, structure: 'fruit-top' }),
   c('grapes', 'Grapes', 'organic', { params: { thickness: 0.7 }, densityKgPerM3: 1000 }),
   c('broccoli', 'Broccoli', 'organic', { params: { thickness: 0.7 }, densityKgPerM3: 600 }),
   c('bread', 'Bread', 'organic', { params: { thickness: 0.7 }, densityKgPerM3: 250 }),
@@ -189,6 +192,7 @@ export function validateCategory(d: unknown): string[] {
     else for (const [k, v] of Object.entries(x.params)) if (!['number', 'string', 'boolean'].includes(typeof v) || (typeof v === 'number' && !Number.isFinite(v))) out.push(`params.${k} is invalid`);
   }
   if (x.densityKgPerM3 !== undefined && !(typeof x.densityKgPerM3 === 'number' && x.densityKgPerM3 > 0)) out.push('densityKgPerM3 must be > 0');
+  if (x.structure !== undefined && !['fruit-top', 'root-top', 'cap-stalk', 'stacked-round'].includes(String(x.structure))) out.push('structure is invalid');
   return out;
 }
 

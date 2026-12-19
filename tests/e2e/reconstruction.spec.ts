@@ -4,6 +4,18 @@ import { expectNoErrors, lab, openLab } from './lab';
 const recon = (page: import('@playwright/test').Page) => page.evaluate(() => (window as any).__lab.settle());
 
 test.describe('Category-aware reconstruction', () => {
+  test('apple stem is a separate solid and the lab labels multipart reconstruction', async ({ page }) => {
+    const errors = await openLab(page);
+    const r: any = await lab.loadGallery(page, 'apple-stem');
+    expect(r).toMatchObject({ ok: true, parts: 2, closed: true });
+    expect(r.codes).toContain('MULTIPART_RECONSTRUCTION');
+    expect(r.reconstruction.animationReadiness).toBe('static');
+    await expect(page.getByTestId('reconstruction')).toContainText('Multipart reconstruction');
+    await page.getByTestId('view-iso').click();
+    await page.getByTestId('mode-collision').click();
+    expect(await page.evaluate(() => (window as any).__lab.viewport.helpers.children.length)).toBeGreaterThan(0);
+    await expectNoErrors(errors);
+  });
   test('basketball becomes a sphere with sphere collision', async ({ page }) => {
     const errors = await openLab(page);
     const r: any = await lab.loadGallery(page, 'basketball');
