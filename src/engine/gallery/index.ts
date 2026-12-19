@@ -309,9 +309,24 @@ function addReconstruction(add: (it: GalleryItem) => void): void {
   R('baseball', 'Baseball', 'White ball with red stitches.', 'baseball',
     [ellipse(300, 300, 170, 170, WHITE, BLACK, 6), stroke(ringPts(40, 300, 150, 110, 20, -0.75, 0.75), 6, RED), stroke(ringPts(560, 300, 150, 110, 20, Math.PI - 0.75, Math.PI + 0.75), 6, RED)],
     { ok: true, closed: true, method: 'sphere' });
-  R('orange', 'Orange with a leaf', 'Lumpy orange with a leaf: too irregular for a sphere, so the planner falls back and says why.', 'orange',
+  R('orange', 'Orange with a leaf', 'Lumpy orange with a leaf: the leaf is reconstructed separately when confidently detected.', 'orange',
     [polygon(lumpy(300, 330, 190), ORANGE), polygon([P(300, 150), P(380, 90), P(420, 120), P(330, 160)], DARKGREEN)],
     { ok: true, closed: true });
+  R('apple-stem', 'Apple with stem', 'Brown stem at the top centre is its own round 3D part, not a stretched texture.', 'apple',
+    [ellipse(300, 340, 167, 155, RED, BLACK, 5), stroke([P(298, 191), P(304, 142), P(320, 101)], 24, BROWN)],
+    { ok: true, closed: true, components: 2, codes: ['MULTIPART_RECONSTRUCTION'] });
+  R('apple-leaf', 'Apple with stem and leaf', 'The body, curved stem and leaf are separate attached solids.', 'apple',
+    [ellipse(300, 340, 167, 155, RED), stroke([P(300, 190), P(309, 115)], 23, BROWN),
+      polygon([P(311, 132), P(344, 85), P(407, 89), P(381, 120), P(335, 135)], DARKGREEN)],
+    { ok: true, closed: true, components: 3, codes: ['MULTIPART_RECONSTRUCTION'] });
+  R('pear-stem', 'Pear with stem', 'The stem is separated from the narrower upper fruit silhouette.', 'pear',
+    [polygon(profile(300, [[170, 24], [195, 43], [245, 65], [310, 113], [375, 145], [440, 133], [486, 58], [497, 2]]), YELLOW),
+      stroke([P(300, 175), P(294, 130), P(282, 103)], 21, BROWN)],
+    { ok: true, closed: true, components: 2, codes: ['MULTIPART_RECONSTRUCTION'] });
+  R('carrot-leaves', 'Carrot with leaves', 'The root and the foliage are separate solids, attached at the top of the root.', 'carrot',
+    [polygon([P(220, 180), P(380, 180), P(364, 263), P(300, 500), P(240, 263)], ORANGE),
+      polygon([P(300, 192), P(254, 74), P(281, 70), P(307, 119), P(337, 65), P(362, 91), P(327, 165)], DARKGREEN)],
+    { ok: true, closed: true, components: 2, codes: ['MULTIPART_RECONSTRUCTION'] });
   R('egg', 'Egg', 'Egg with a narrow top: the drawn profile is kept.', 'egg',
     [polygon(profile(300, Array.from({ length: 33 }, (_, i) => { const t = i / 32, s = 2 * t - 1; return [90 + 415 * t, Math.max(2, 148 * Math.sqrt(Math.max(0, 1 - s * s)) * (1 + 0.16 * s))] as [number, number]; })), CREAM, BLACK, 5)],
     { ok: true, closed: true, method: 'ellipsoid' });
@@ -336,11 +351,20 @@ function addReconstruction(add: (it: GalleryItem) => void): void {
   R('bowl', 'Bowl', 'Wide shallow bowl.', 'bowl',
     [polygon(ringPts(300, 250, 230, 210, 32, 0, Math.PI), YELLOW, BLACK, 6)],
     { ok: true, closed: true, method: 'lathe', hollow: true });
+  R('mushroom-parts', 'Mushroom with cap and stalk', 'A domed cap is supported by a narrower independently reconstructed stalk.', 'mushroom',
+    [rect(258, 255, 84, 215, CREAM), polygon(ringPts(300, 280, 185, 150, 48, Math.PI, Math.PI * 2), RED),
+      ellipse(250, 208, 16, 13, CREAM), ellipse(350, 204, 19, 14, CREAM)],
+    { ok: true, closed: true, components: 2, codes: ['MULTIPART_RECONSTRUCTION'] });
   // Organic
   R('cloud', 'Cloud', 'Puffy cloud: organic inflation.', 'cloud',
     [ellipse(200, 330, 110, 90, WHITE, BLUE, 6), ellipse(300, 260, 120, 110, WHITE, BLUE, 6), ellipse(410, 320, 110, 95, WHITE, BLUE, 6), ellipse(300, 360, 170, 70, WHITE, BLUE, 6),
       ellipse(200, 330, 104, 84, WHITE), ellipse(300, 260, 114, 104, WHITE), ellipse(410, 320, 104, 89, WHITE), ellipse(300, 360, 164, 64, WHITE)],
     { ok: true, closed: true, method: 'inflate' });
+  R('snowman-parts', 'Snowman with three snowballs', 'Three rounded volumes are identified at the necks and stacked; face and buttons remain paint.', 'snowman',
+    [ellipse(300, 465, 118, 120, WHITE, BLUE, 5), ellipse(300, 277, 94, 98, WHITE, BLUE, 5),
+      ellipse(300, 123, 72, 74, WHITE, BLUE, 5), ellipse(278, 114, 6, 6, BLACK), ellipse(322, 114, 6, 6, BLACK),
+      ellipse(300, 261, 7, 7, BLACK), ellipse(300, 305, 7, 7, BLACK)],
+    { ok: true, closed: true, components: 3, codes: ['MULTIPART_RECONSTRUCTION'] });
   R('teddy', 'Teddy bear', 'Head, ears, body, arms and legs of overlapping blobs.', 'teddy-bear',
     [ellipse(300, 380, 120, 140, BROWN), ellipse(300, 190, 95, 85, BROWN), ellipse(225, 120, 35, 35, BROWN), ellipse(375, 120, 35, 35, BROWN),
       ellipse(180, 340, 45, 85, BROWN, null, 0, 0.5), ellipse(420, 340, 45, 85, BROWN, null, 0, -0.5), ellipse(235, 510, 55, 45, BROWN), ellipse(365, 510, 55, 45, BROWN),

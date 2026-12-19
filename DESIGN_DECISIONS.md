@@ -258,3 +258,39 @@ asked for no Codex.
 - **Single-object methods** (sphere, ellipsoid, lathe, tube) use the main part
   when it is at least 80% of the area. Small marks that are dropped are
   disclosed as a `method-main-part` repair. Otherwise METHOD_UNSUITABLE.
+
+## 2026-12-19 — Semantic multipart reconstruction, first increment
+
+- Add optional registry `structure` (registry version 2) and try the structural
+  planner before the existing family chain, only in automatic, non-faithful mode.
+  Manual `convert()` and faithful reconstruction are unchanged. This is not a new
+  primitive or a predefined model: each detected part is converted from its own
+  source pixels by the existing methods. Missing/ambiguous parts or a failed
+  sub-conversion fall back atomically to the original chain with a diagnostic.
+- Structures: fruit/root with top attachments (apple, pear, orange, strawberry,
+  carrot); cap/stalk (mushroom); stacked rounded volumes (snowman). Use colour
+  components plus position/size/protrusion evidence for stems/leaves, and stable
+  silhouette width changes for caps and stacked volumes. Marks inside a body remain
+  paint. No missing appendages are invented. Dark/brown components are detected
+  independently so an outlined apple does not absorb a connected brown stem.
+- Each part gets its own cropped raster, geometry and texture. Their textures are
+  packed into one padded atlas and UVs remapped. The existing v2 serialized shape
+  is unchanged: texture size is independently encoded and UVs already address it.
+  Clarify texture and component-index comments in the frozen contract; no format
+  migration needed. Per-part methods/roles are disclosed in `reconstruction.inferred`;
+  `method`/`usedMethod` refer to the primary part. The lab labels multipart results.
+- Assemble in the existing world coordinates (+Y up, Z=0 centre plane); attach
+  a detected stem at the body's top centre, preserve stem lean, attach drawn leaves,
+  stack rounded volumes/cap above the supporting part. Re-centre and ground the
+  entire assembly. Final meshes are revalidated, collision IDs remapped, and the
+  aggregate triangle/contour/atlas budgets checked. Internal stem spines are not
+  advertised as a whole-object animation rig.
+- The small overlaps at joints keep parts connected but are not a Boolean union.
+  Part measurements remain valid; aggregate volume/mass/COM/inertia are explicitly
+  unavailable rather than double-counted. Surface area is the sum of mesh areas,
+  including joints. No change to the profile API or Godot port.
+- Intentionally conservative first increment: colour/position heuristics do not
+  infer arbitrary monochrome stems or same-coloured/occluded attachments. Large
+  inputs (long side > 1600 px), low-confidence recognition, failed budgets and
+  ambiguous silhouettes use the old pipeline. Anatomy, hidden limbs, handles,
+  cluster/topology reconstruction, and rigging are still future work.

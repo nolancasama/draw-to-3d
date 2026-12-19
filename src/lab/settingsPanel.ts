@@ -218,11 +218,12 @@ export function updateObjectPanel(host: HTMLElement, state: LabState, hooks: Obj
   if (!box) return;
   const rec = state.recognition;
   const info = state.result?.reconstruction;
+  const usedLabel = info && state.result?.diagnostics.messages.some(m => m.code === 'MULTIPART_RECONSTRUCTION') ? 'Multipart reconstruction' : info ? methodName(info.usedMethod) : '';
   const lines: string[] = [];
   const escTxt = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   if (state.recon.category) {
     const c = REGISTRY.categories.get(state.recon.category);
-    lines.push(`<div class="recog-main">Chosen: <b>${escTxt(c?.name ?? state.recon.category)}</b>${info ? ` → ${escTxt(methodName(info.usedMethod))}` : ''}</div>`);
+    lines.push(`<div class="recog-main">Chosen: <b>${escTxt(c?.name ?? state.recon.category)}</b>${info ? ` → ${escTxt(usedLabel)}` : ''}</div>`);
   } else if (!state.recon.recognize) {
     lines.push('<div class="recog-main">Recognition is off: pick what the drawing is, or use the generic method.</div>');
   } else if (state.recognizerStatus === 'loading') {
@@ -234,7 +235,7 @@ export function updateObjectPanel(host: HTMLElement, state: LabState, hooks: Obj
   } else if (rec?.skipped === 'no-strokes') {
     lines.push('<div class="recog-main">No pen strokes to recognise (imported image). Pick what it is.</div>');
   } else if (info && info.source === 'recognized') {
-    lines.push(`<div class="recog-main">Looks like <b>${escTxt(info.categoryName ?? '')}</b> (${pct(info.confidence ?? 0)}) → ${escTxt(methodName(info.usedMethod))}</div>`);
+    lines.push(`<div class="recog-main">Looks like <b>${escTxt(info.categoryName ?? '')}</b> (${pct(info.confidence ?? 0)}) → ${escTxt(usedLabel)}</div>`);
   } else if (info && info.needsConfirmation) {
     lines.push(`<div class="recog-main">Not sure what this is: used ${escTxt(methodName(info.usedMethod))}. Is it…</div>`);
   }

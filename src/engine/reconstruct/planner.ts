@@ -3,6 +3,7 @@
 // Every fallback is recorded with its reason; a fallback never claims a capability it lacks.
 import { convert } from '../convert';
 import { defaultMethodSettings } from '../settings';
+import { tryMultipart } from './multipart';
 import type {
   ConversionMethod, ConversionResult, ConversionSettings, ConvertRequest, Diagnostic, MethodSettings,
   RecognitionResult, ReconstructionInfo,
@@ -115,9 +116,14 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   const fallbacks: ReconstructionInfo['fallbacks'] = [];
   const extraMessages: Diagnostic[] = [];
 
-  let result: ConversionResult | null = null;
-  let usedSettings = base;
-  for (let i = 0; i < chain.length; i++) {
+  const multipart = selection === 'auto' && category?.structure && base.preset !== 'faithful'
+    ? tryMultipart(req, category, chain, (step, cat) => stepSettings(base, step, cat)) : null;
+  let result: ConversionResult | null = multipart?.result ?? null;
+  let usedSettings = multipart?.settings ?? base;
+  if (!multipart && selection === 'auto' && category?.structure && base.preset !== 'faithful') {
+    extraMessages.push({ severity: 'info', code: 'MULTIPART_FALLBACK', message: 'Separate parts could not be identified and built reliably. Used the existing shape reconstruction instead.' });
+  }
+  for (let i = 0; !multipart && i < chain.length; i++) {
     let s = family ? stepSettings(base, chain[i], category) : base;
     if (family && category) {
       if (family.fillOutline && base.preset !== 'faithful') s = { ...s, repairs: { ...s.repairs, fillEnclosedRegions: true } };
@@ -161,7 +167,7 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   r.reconstruction = {
     source, category: category?.id ?? null, categoryName: category?.name ?? null, confidence, alternatives, needsConfirmation,
     family: family?.id ?? null, requestedMethod: requested, usedMethod: used, fallbacks,
-    inferred: r.ok ? inferredFor(r, usedSettings) : [],
+    inferred: r.ok ? multipart?.inferred ?? inferredFor(r, usedSettings) : [],
     capabilities: { hollow, capacityM3: capacity, spine, articulated: false },
     animationReadiness: spine ? 'spine' : 'static',
     registryVersion: REGISTRY_VERSION, classifier,

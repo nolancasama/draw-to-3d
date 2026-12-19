@@ -12,6 +12,23 @@ The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
 Live: https://nolancasama.github.io/draw-to-3d/
 
+Phase 3, first increment (2026-12-19): optional semantic multipart planner for
+apple, pear, orange, strawberry, carrot, mushroom and snowman. In Assisted/Auto,
+detect supported parts, reconstruct them separately, attach them in 3D and use
+a padded texture atlas. Plain `convert`, manual mode and faithful mode remain
+unchanged. Ambiguous drawings use the original family chain and report a fallback.
+No unknown parts or hidden anatomy are synthesized. The atlas and separate
+parts work with the existing format v2. Aggregate volume/mass are unavailable
+for overlapping attachments (individual parts still have valid measurements).
+See DESIGN_DECISIONS for limitations and the new gallery/unit tests.
+
+Phase 3 verification: 197 engine unit tests passed and production build passed
+in the Linux execution environment. Offline mesh previews from two angles were
+reviewed for apple (with/without leaf), pear, carrot, mushroom and snowman. The
+apple stem is centred and separate; snowball joints can retain some outline
+ink. Browser/Chromebook testing is still pending (the Chromium download was
+blocked in this execution environment).
+
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
   `src/engine/types.ts`, contract version 2.
@@ -63,7 +80,7 @@ Live: https://nolancasama.github.io/draw-to-3d/
   the result asks for confirmation.
 - Some real cups are perspective drawings that don't revolve. They fall back to
   inflation, with METHOD_FALLBACK and CAPABILITY_LOST.
-- Deferred: multipart/anatomy reconstruction, skinning and the full
+- Deferred: general multipart/anatomy reconstruction, skinning and the full
   Draw-to-Life contract, a Godot port of the new methods, and N100 Chromebook
   measurement.
 - Main bundle about 620 kB (Three.js), not code-split.
@@ -71,8 +88,8 @@ Live: https://nolancasama.github.io/draw-to-3d/
 ## Next steps
 1. Measure on a real N100 Chromebook (`npm run e2e:perf`, `npm run bench`), then
    optimize the per-pixel stages (see DESIGN_DECISIONS 2026-12-06).
-2. Multipart reconstruction (separate parts that keep their own families), then
-   anatomy templates driven by the registry's `anatomy` field.
+2. Extend semantic multipart reconstruction to clustered volumes, handles and
+   structural assemblies, then anatomy templates driven by the registry's `anatomy` field.
 3. Port the volumetric methods to GDScript if a Godot game needs them.
 4. Phase 1b: selection and transform tools for vector ops.
 

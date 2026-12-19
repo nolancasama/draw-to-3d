@@ -227,10 +227,25 @@ Repeated conversions must not grow `renderer.info.memory`.
   FEATURES_NOT_REVOLVED, RIM_TRIMMED, SHAPE_CORRECTED, BEVEL_REDUCED. Added
   repair kind: `method-main-part`.
 
+## Semantic multipart reconstruction (2026-12-19)
+
+`reconstruct/parts.ts` detects supported semantic parts before the normal method
+chain; `reconstruct/multipart.ts` crops each detected part, runs `convert()` on
+each with the appropriate method, attaches the results in world space, then merges
+mesh parts, collision shapes, diagnostics and padded texture atlas. The standard
+conversion result still works with the Three adapter, export and Worker. Debug
+contours are mapped back to document coordinates. This runs in auto non-faithful
+mode only; ambiguous drawings and failed parts fall back to the old chain.
+
+The registry's optional `structure` selects fruit/root top attachments, cap/stalk
+or stacked rounded bodies. Each part has a valid individual measurement; combined
+mass and volume are unavailable because attachments overlap at their joints.
+No rigging or hidden anatomy is generated. See DESIGN_DECISIONS for limitations.
+
 ## Extension points (not implemented)
 
 New conversion methods register in `methods/registry.ts` and add a member to the
-`MethodSettings` union. Still to come: multipart and anatomy reconstruction
+`MethodSettings` union. Still to come: general multipart and anatomy reconstruction
 (`components` in `ProjectFile`/`EngineDataFile` with a format version bump and a
 migration in `io/`), and skinning on top of the tube spine.
 
