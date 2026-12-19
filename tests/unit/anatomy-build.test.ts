@@ -27,6 +27,9 @@ describe('anatomical build', () => {
         expect(p.validation.closed && p.validation.manifold && p.validation.outwardOriented, p.anatomyId).toBe(true);
         expect(p.properties.volume.available).toBe(true);
       }
+      // The lab's worker transfers every array; a buffer shared between parts makes postMessage throw.
+      const bufs = r.parts.flatMap((p) => [p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer]);
+      expect(new Set(bufs).size).toBe(bufs.length);
       const ids = new Set(a.parts.map((p) => p.id));
       expect(a.parts.filter((p) => p.parent === null).length).toBe(1);
       const b = r.properties!.bounds;

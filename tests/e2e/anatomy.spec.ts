@@ -4,6 +4,8 @@ import { expectNoErrors, lab, openLab } from './lab';
 test('an outlined dog is built as body parts with a rig, and every anatomy view renders', async ({ page }) => {
   const errors = await openLab(page);
   await lab.loadGallery(page, 'anatomy-outline-dog');
+  const settled = await lab.settle(page);
+  expect(settled.codes).toContain('ANATOMY_BUILT');
   await expect(page.getByTestId('anatomy-status')).toHaveText(/^built/);
   const a = await page.evaluate(() => {
     const r = (window as any).__lab.state.result;

@@ -10,7 +10,7 @@ function transferables(r: ConversionResult): Transferable[] {
   const out: Transferable[] = [];
   for (const p of r.parts) out.push(p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer);
   if (r.texture) out.push(r.texture.data.buffer);
-  return out;
+  return [...new Set(out)]; // a buffer listed twice makes postMessage throw
 }
 
 self.onmessage = (e: MessageEvent<WorkerJob>) => {

@@ -237,7 +237,7 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     const hasFar = built.some((b) => b.lp.role === 'leg' && /-far$/.test(b.anatomyId));
     if (nearLegs.length && !hasFar) {
       for (const nb of nearLegs) {
-        const g: PartGeometry = { ...nb.geo, positions: nb.geo.positions.slice(), normals: nb.geo.normals, uvs: nb.geo.uvs, indices: nb.geo.indices, groups: nb.geo.groups };
+        const g: PartGeometry = { ...nb.geo, positions: nb.geo.positions.slice(), normals: nb.geo.normals.slice(), uvs: nb.geo.uvs.slice(), indices: nb.geo.indices.slice(), groups: nb.geo.groups.map((x) => ({ ...x })) };
         translateZ(g, -2 * nb.z);
         const id = nb.anatomyId.replace(/-near$/, '-far');
         const tube = nb.tube ? { a: [nb.tube.a[0], nb.tube.a[1], -nb.z] as Vec3, b: [nb.tube.b[0], nb.tube.b[1], -nb.z] as Vec3, r: nb.tube.r } : undefined;
