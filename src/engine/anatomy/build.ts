@@ -64,9 +64,9 @@ function regionMask(layout: AnatomyLayout, self: number, parent: number, grow: n
   const L = layout.debug.labels, N = L.data.length, m = new Uint8Array(N);
   for (let i = 0; i < N; i++) if (L.data[i] === self) m[i] = 1;
   if (parent && grow > 0) {
-    const bg = new Uint8Array(N);
-    for (let i = 0; i < N; i++) bg[i] = m[i] ? 0 : 1;
-    const d = squaredDistance(bg, L.width, L.height), g2 = grow * grow;
+    // Distance from each pixel to the part itself (not to its background, which would take in the
+    // whole parent: a head that contains the torso, ears wrapped round the head).
+    const d = squaredDistance(m, L.width, L.height), g2 = grow * grow;
     for (let i = 0; i < N; i++) if (!m[i] && L.data[i] === parent && d[i] <= g2) m[i] = 1;
   }
   return m;
@@ -138,7 +138,10 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   for (const p of layout.parts) for (let i = 1; i < p.rings[0].length; i += 2) if (p.rings[0][i] < minY) minY = p.rings[0][i];
   longSide = Math.max(maxX - minX, maxY - minY, 1);
   const frame: WorldFrame = { metersPerPixel: mpp, originX: (minX + maxX) / 2, originY: maxY, docWidth: opts.docWidth, docHeight: opts.docHeight };
-  const ctx: MethodContext = { frame, settings };
+  // With the drawing texture, inflation keeps the drawn front, samples the rim inward (no outline
+  // belt round the edge) and gives the back a representative interior colour instead of a
+  // mirrored face (DESIGN_DECISIONS: drawing fidelity).
+  const ctx: MethodContext = { frame, settings, drawingTexture: opts.texture ?? undefined };
   const baseInflate = defaultMethodSettings('inflate') as InflateSettings;
   const baseTube = defaultMethodSettings('tube') as TubeSettings;
   const back = { backFace: (settings.method as InflateSettings).backFace ?? baseInflate.backFace, backColor: (settings.method as InflateSettings).backColor ?? baseInflate.backColor };
@@ -193,7 +196,11 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     for (let i = 2; i < pts.length; i += 2) length += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
     const meanRadius = rr.reduce((a, b) => a + b, 0) / rr.length;
     const c: Centerline = { pts, radii: rr, length, meanRadius, coverage: 1, elongation: length / Math.max(1e-6, 2 * meanRadius) };
-    const geo = sweep(c, { ...baseTube, ...back, depthRatio: 1 }, ctx, 0);
+    // Sample the texture inside the drawn outline, as the plain tube method does: otherwise the
+    // outline stroke wraps round the tube's sides as dark stripes. Capped so thin legs keep colour.
+    const ink = opts.texture ? measureOutlineInk(opts.texture, opts.paper, [lp.rings[0]]) : 0;
+    const inset = Math.min(Math.max(1.5, ink + 1.5), meanRadius * 0.6);
+    const geo = sweep(c, { ...baseTube, ...back, depthRatio: 1 }, ctx, inset);
     const a: Vec3 = [worldX(frame, pts[0]), worldY(frame, pts[1]), 0];
     const b: Vec3 = [worldX(frame, pts[pts.length - 2]), worldY(frame, pts[pts.length - 1]), 0];
     return { geo, a, b, r: meanRadius * mpp };

@@ -542,3 +542,25 @@ usage limit).**
   confirm its paint and off-centre stem, verify depth, back texture, closed
   solids and standardized compatibility. Exact unseen anatomy, a truly
   spherical side profile for every fruit, and hidden details are not guaranteed.
+
+## 2026-12-19 — Anatomy build: fixes after the first live review
+
+The user reported that a cat looked wrong: its face appeared on both sides of
+the head, the head and neck neither overlapped nor separated properly, and the
+limbs looked strange. Three causes were found in the 3D build.
+
+- **Joins were inverted.** Growing a child into its parent measured distance to
+  the child's background instead of to the child itself, so the whole parent
+  was taken in. The head mesh contained the torso, and each ear contained the
+  whole head (seen as rings around it). The fix grows the child by its own
+  radius only. A unit test fails if any child's box covers 60% or more of its
+  parent's box.
+- **Unseen backs.** The anatomy build now uses the drawing-fidelity rule.
+  Inflated parts get the drawing texture, so their backs take a representative
+  interior colour instead of a mirrored face, and the rim samples inward.
+  *Rejected:* mirroring the drawn side onto the far side. It is plausible for a
+  profile, but wrong for the front-facing faces children often draw on
+  side-view bodies.
+- **Limb stripes.** Leg and tail tubes sample their texture inside the measured
+  outline width, as the plain tube method does. Previously the outline wrapped
+  around the tubes as dark stripes.

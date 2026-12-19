@@ -30,6 +30,16 @@ describe('anatomical build', () => {
       // The lab's worker transfers every array; a buffer shared between parts makes postMessage throw.
       const bufs = r.parts.flatMap((p) => [p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer]);
       expect(new Set(bufs).size).toBe(bufs.length);
+      // A child is grown only a little into its parent: it must never take in the parent itself
+      // (that bug gave a head containing the torso and ears wrapped round the head).
+      const box = (p: (typeof r.parts)[number]) => { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < p.positions.length; i += 3) { b[0] = Math.min(b[0], p.positions[i]); b[1] = Math.min(b[1], p.positions[i + 1]); b[2] = Math.max(b[2], p.positions[i]); b[3] = Math.max(b[3], p.positions[i + 1]); } return b; };
+      const byId = new Map(r.parts.map((p) => [p.anatomyId, box(p)]));
+      for (const ap of a.parts) {
+        if (!ap.parent) continue;
+        const c = byId.get(ap.id)!, q = byId.get(ap.parent)!;
+        const ov = Math.max(0, Math.min(c[2], q[2]) - Math.max(c[0], q[0])) * Math.max(0, Math.min(c[3], q[3]) - Math.max(c[1], q[1]));
+        expect(ov / ((q[2] - q[0]) * (q[3] - q[1])), `${ap.id} covers its parent`).toBeLessThan(0.6);
+      }
       const ids = new Set(a.parts.map((p) => p.id));
       expect(a.parts.filter((p) => p.parent === null).length).toBe(1);
       const b = r.properties!.bounds;
