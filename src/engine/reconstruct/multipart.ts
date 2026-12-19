@@ -58,22 +58,40 @@ function nearestPixel(part: PartPlan, width: number, x: number, y: number): [num
   return out;
 }
 
-function assemble(parts: BuiltPart[], image: RasterImage, mpp: number): void {
+/** The highest actual projected mesh surface at x (including an uneven or indented top). */
+function topAt(p: BuiltPart, x: number): number {
+  let y = -Infinity;
+  for (const m of p.result.parts) for (let i = 0; i < m.indices.length; i += 3) for (let e = 0; e < 3; e++) {
+    const a = m.indices[i + e] * 3, b = m.indices[i + (e + 1) % 3] * 3;
+    const ax = m.positions[a], bx = m.positions[b];
+    if (x < Math.min(ax, bx) || x > Math.max(ax, bx)) continue;
+    const ay = m.positions[a + 1], by = m.positions[b + 1];
+    y = Math.max(y, ax === bx ? Math.max(ay, by) : ay + (by - ay) * (x - ax) / (bx - ax));
+  }
+  return Number.isFinite(y) ? y : bounds(p).max[1];
+}
+
+function assemble(parts: BuiltPart[], image: RasterImage, mpp: number, preserveDrawing: boolean): void {
   if (parts[0].plan.role === 'body') {
     const body = parts[0], top = bounds(body).max[1];
     const stem = parts.find(p => p.plan.role === 'stem');
     if (stem) {
       const b = stem.plan.bounds;
-      const root = nearestPixel(stem.plan, image.width, centerX(body.plan.bounds), b.y1);
+      const root = nearestPixel(stem.plan, image.width, preserveDrawing ? centerX(b) : centerX(body.plan.bounds), b.y1);
       const [rx] = localXY(stem, root[0], root[1]);
-      translate(stem, -rx, top - bounds(stem).min[1] - Math.min(sizeY(stem) * 0.12, sizeY(body) * 0.025));
+      const overlap = Math.min(sizeY(stem) * 0.12, sizeY(body) * 0.025);
+      const [x] = preserveDrawing ? localXY(body, root[0], root[1]) : [0];
+      const tx = Math.max(bounds(body).min[0] + mpp, Math.min(bounds(body).max[0] - mpp, x));
+      const ty = preserveDrawing ? topAt(body, tx) : top;
+      translate(stem, tx - rx, ty - bounds(stem).min[1] - overlap);
     }
     for (const leaf of parts.filter(p => p.plan.role === 'leaf')) {
       const target = stem ?? body, tb = target.plan.bounds, lb = leaf.plan.bounds;
       const root = nearestPixel(leaf.plan, image.width, centerX(tb), stem ? (tb.y0 + tb.y1) / 2 : tb.y0);
       const [lx, ly] = localXY(leaf, root[0], root[1]);
-      const attach = stem ? nearestPixel(stem.plan, image.width, root[0], root[1]) : [centerX(tb), tb.y0] as [number, number];
-      const [tx, ty] = localXY(target, attach[0], attach[1]);
+      const attach = stem || preserveDrawing ? nearestPixel(target.plan, image.width, root[0], root[1]) : [centerX(tb), tb.y0] as [number, number];
+      const [tx, mappedY] = localXY(target, attach[0], attach[1]);
+      const ty = preserveDrawing && !stem ? topAt(body, tx) : mappedY;
       translate(leaf, tx - lx, ty - ly - Math.min(sizeY(leaf) * 0.06, Math.max(1, heightOf(lb)) * mpp * 0.03));
     }
   } else {
@@ -144,7 +162,7 @@ function debugStages(parts: BuiltPart[], image: RasterImage, settings: Conversio
 }
 
 /** Null means the planner must use its original family chain. Never return a half-built assembly. */
-export function tryMultipart(req: ConvertRequest, category: CategoryDefinition, bodyChain: MethodStep[], settingsForPart: SettingsForPart): MultipartResult | null {
+export function tryMultipart(req: ConvertRequest, category: CategoryDefinition, bodyChain: MethodStep[], settingsForPart: SettingsForPart, preserveDrawing = false): MultipartResult | null {
   if (!category.structure || req.settings.preset === 'faithful') return null;
   const start = performance.now();
   try {
@@ -167,15 +185,17 @@ export function tryMultipart(req: ConvertRequest, category: CategoryDefinition, 
     for (const plan of plans) {
       const input = crop(image, plan);
       let part: BuiltPart | null = null;
-      for (const method of plan.methods) {
+      const methods = preserveDrawing && plan.role === 'stem' ? ['inflate' as const, ...plan.methods.filter(m => m !== 'inflate')] : plan.methods;
+      for (const method of methods) {
         const step = plan.role === 'body' ? bodyChain.find(c => c.method === method) ?? { method } : {
           method, params: method === 'lathe' ? { axis: plan.role === 'stem' ? 'principal' : 'vertical', hollow: false } :
-            method === 'inflate' && plan.role === 'leaf' ? { thickness: 0.18 } : method === 'ellipsoid' ? { axis: 'vertical', profile: 'fitted' } : {},
+            method === 'inflate' && plan.role === 'leaf' ? { thickness: 0.18 } : method === 'inflate' && plan.role === 'stem' ? { thickness: 1 } :
+            method === 'ellipsoid' ? { axis: 'vertical', profile: 'fitted' } : {},
         } as MethodStep;
         let settings = settingsForPart(step, plan.role === 'body' ? category : null);
         settings = { ...settings, material: { ...settings.material, densityKgPerM3: category.densityKgPerM3 ?? s.material.densityKgPerM3 },
           extraction: { ...settings.extraction, backgroundKey: null }, repairs: { ...settings.repairs, fillEnclosedRegions: true } };
-        const r = convert({ drawing: input.image, settings, debug: req.debug });
+        const r = convert({ drawing: input.image, settings, debug: req.debug }, preserveDrawing && method === 'inflate');
         if (r.ok && r.parts.length === 1 && r.texture && r.properties && r.parts[0].properties.volume.available) {
           part = { plan, result: r, settings, x: input.x, y: input.y }; break;
         }
@@ -187,7 +207,7 @@ export function tryMultipart(req: ConvertRequest, category: CategoryDefinition, 
       if (triangles > s.limits.maxTriangles || contours > s.limits.maxContourPoints) return null;
       built.push(part);
     }
-    assemble(built, image, s.metersPerPixel);
+    assemble(built, image, s.metersPerPixel, preserveDrawing);
     const texture = atlas(built, s.limits.maxInputPixels);
     if (!texture) return null;
     const meshParts = built.map((p, i) => {
@@ -222,7 +242,10 @@ export function tryMultipart(req: ConvertRequest, category: CategoryDefinition, 
       inferred.push(`${meshParts[i].id}: ${role} reconstructed using ${p.settings.method.method}.`);
     });
     inferred.push('Part depths and attachment points are inferred from the category and drawing; no unseen appendages are synthesized.');
-    if (s.method.backFace === 'through') inferred.push('Unseen surfaces use the isolated part drawing projected from the front/back, not invented detail.');
+    if (preserveDrawing) inferred.push('Drawn front silhouettes and attachment positions are retained where practical; stems meet the actual body surface at inferred centre depth.');
+    if (s.method.backFace === 'through') inferred.push(preserveDrawing ?
+      'Unseen backs of inflated parts use a representative interior colour rather than copying the front.' :
+      'Unseen surfaces use the isolated part drawing projected from the front/back, not invented detail.');
     if (req.debug) diagnostics.stages = debugStages(built, image, s);
     diagnostics.totalMs = performance.now() - start;
     return { result: { ...built[0].result, parts: meshParts, texture, collision, properties, diagnostics, spines: undefined }, settings: built[0].settings, inferred };

@@ -1,5 +1,5 @@
 import type {
-  CollisionShape, ConversionMethod, Diagnostic, FaceGroup, MaterialDescription, ConversionSettings, MethodSettings, SpineData,
+  CollisionShape, ConversionMethod, Diagnostic, FaceGroup, MaterialDescription, ConversionSettings, MethodSettings, SpineData, RasterImage,
 } from '../types';
 
 /** One foreground component after contour processing, in document px. */
@@ -49,6 +49,8 @@ export interface PartGeometry {
 export interface MethodContext {
   frame: WorldFrame;
   settings: ConversionSettings;
+  /** Present only for automatic drawing-preserving inflation. */
+  drawingTexture?: RasterImage;
 }
 
 /** Shared interface every conversion method implements. */

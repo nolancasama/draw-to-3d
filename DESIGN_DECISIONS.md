@@ -294,3 +294,38 @@ asked for no Codex.
   inputs (long side > 1600 px), low-confidence recognition, failed budgets and
   ambiguous silhouettes use the old pipeline. Anatomy, hidden limbs, handles,
   cluster/topology reconstruction, and rigging are still future work.
+
+## 2026-12-19 — Drawing-preserving reconstruction style
+
+- Automatic reconstruction defaults to `ReconstructRequest.style = 'drawing'`
+  (lab: **Faithful 3D**). Fruit/root structures, potatoes and existing organic
+  categories use a contour-constrained inflated body. Fruit depths are chosen
+  by category; thin leaves, fins and stems retain their own local thickness.
+  `style: 'standardized'` selects the preceding family/multipart pipeline.
+  True spheres, hollow containers, tubes, manufactured shapes, mushroom and
+  stacked-snowman assemblies retain their prior methods.
+- Style is independent of the existing extraction/repair preset. Manual
+  conversion and the strict `faithful` repair preset retain their previous
+  behaviour (no semantic assembly). The new request field is optional and only
+  applies to automatic category reconstruction. No persisted contract or format
+  version changes: the new style is a runtime planner option, not a project
+  setting. The registry data format itself is unchanged.
+- The internal optional conversion flag supplies the built texture to the
+  inflation method: front UVs sample the drawing projection directly except
+  for detected outer-outline ink at the steep rim. It is sampled inward
+  so the ink does not stretch into a black belt when the model rotates.
+  Interior paint stays in its original location. Back-facing geometry samples a representative
+  interior texel (or the explicit solid back colour). Duplicate rim vertices
+  permit a UV seam but are welded for mesh validation. Unseen colour patterns
+  are not inferred as fact; switch to Standardized for mirrored back textures.
+- For recognized fruit parts, stems are inflated from their own curved outline
+  and attached at the drawn lateral position to the highest actual mesh
+  surface at that x, at inferred centre-plane depth. Keep the slight joint
+  overlap; leaves attach to the stem or local body surface. Fallbacks remain
+  available and no new parts are invented.
+- Front view switches the lab to orthographic projection for a fair silhouette
+  comparison; softened preview lighting retains more of the drawn colours.
+  Regression tests measure orthographic overlap with an asymmetric apple,
+  confirm its paint and off-centre stem, verify depth, back texture, closed
+  solids and standardized compatibility. Exact unseen anatomy, a truly
+  spherical side profile for every fruit, and hidden details are not guaranteed.

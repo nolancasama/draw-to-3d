@@ -295,7 +295,12 @@ function assemble(sm: Sampling, height: (d: number) => number, rim: number, ctx:
   const front: number[] = new Array(N), back: number[] = new Array(N);
   // Texture is sampled past the drawn outline: distance d from the edge maps to w + d/2 within 2w,
   // so the band nearest the silhouette (steep, seen edge-on) never stretches the outline stroke.
+  const preserve = !!ctx.drawingTexture && rim === 0;
+  // Preserve exact projection except for the very steep outer rim. A 5px
+  // cartoon outline projected onto that curved surface becomes a much wider
+  // black belt when rotated. Keep interior paint, but sample the rim inward.
   const w = Math.min(inset, 0.45 * sm.maxDist);
+  const backUV = preserve && ctx.settings.method.backFace === 'through' ? inferredBackUV(sm, ctx.drawingTexture!) : null;
   const uvOf = (i: number) => {
     let x = sm.pts[2 * i], y = sm.pts[2 * i + 1];
     if (i < sm.boundary) { x -= sm.outward[2 * i] * w; y -= sm.outward[2 * i + 1] * w; }
@@ -314,7 +319,10 @@ function assemble(sm: Sampling, height: (d: number) => number, rim: number, ctx:
     const h = i < sm.boundary ? rim : height(sm.dist[i]);
     const nrm: [number, number, number] | undefined = i < sm.boundary ? [sm.outward[2 * i], -sm.outward[2 * i + 1], 0] : undefined;
     front[i] = mb.vertex(x, y, h, u, v, nrm);
-    back[i] = rim === 0 && i < sm.boundary ? front[i] : mb.vertex(x, y, -h, u, v, nrm);
+    // A separate UV seam does not change the closed geometry: positions are
+    // welded by validation. The front retains the source projection apart from the rim.
+    back[i] = rim === 0 && i < sm.boundary && !backUV ? front[i] :
+      mb.vertex(x, y, -h, backUV?.[0] ?? u, backUV?.[1] ?? v, nrm);
   }
   for (let t = 0; t < sm.tris.length; t += 3) {
     const a = sm.tris[t], b = sm.tris[t + 1], c = sm.tris[t + 2];
@@ -363,6 +371,28 @@ function assemble(sm: Sampling, height: (d: number) => number, rim: number, ctx:
   return mb.finish();
 }
 
+/** Pick a representative interior colour, not a mirrored face, seed or line.
+ * Sample the existing texture at a texel centre so the atlas needs no new material.
+ * Each disconnected part gets its own colour. Quantisation tolerates hand-painted variation. */
+function inferredBackUV(sm: Sampling, im: NonNullable<MethodContext['drawingTexture']>): [number, number] | null {
+  const bins = new Map<number, { count: number; x: number; y: number; depth: number }>();
+  for (let i = sm.boundary; i < sm.dist.length; i++) {
+    if (sm.dist[i] < sm.maxDist * 0.25) continue;
+    const x = Math.max(0, Math.min(im.width - 1, Math.floor(sm.pts[i * 2])));
+    const y = Math.max(0, Math.min(im.height - 1, Math.floor(sm.pts[i * 2 + 1])));
+    const p = (y * im.width + x) * 4;
+    const key = (im.data[p] >> 4) * 256 + (im.data[p + 1] >> 4) * 16 + (im.data[p + 2] >> 4);
+    const b = bins.get(key);
+    if (!b) bins.set(key, { count: 1, x, y, depth: sm.dist[i] });
+    else {
+      b.count++;
+      if (sm.dist[i] > b.depth) Object.assign(b, { x, y, depth: sm.dist[i] });
+    }
+  }
+  const best = [...bins.values()].sort((a, b) => b.count - a.count || b.depth - a.depth)[0];
+  return best ? [(best.x + 0.5) / im.width, (best.y + 0.5) / im.height] : null;
+}
+
 // ─── Organic inflation ──────────────────────────────────────────────────────
 
 function inflateGrid(shape: ComponentShape, s: InflateSettings): number {
@@ -405,7 +435,9 @@ export const inflateMethod: ConversionMethodImpl<InflateSettings> = {
       const t = Math.min(1, d / D);
       return half * (rnd * Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t))) + (1 - rnd) * t);
     };
-    return assemble(sm, height, 0, ctx, uvInset(shape), null);
+    const inset = ctx.drawingTexture && !(shape.outlineInk && shape.outlineInk >= 1)
+      ? 0 : uvInset(shape);
+    return assemble(sm, height, 0, ctx, inset, null);
   },
 
   materials(s, ctx) { return projectedMaterials(s, ctx); },

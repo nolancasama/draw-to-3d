@@ -1,4 +1,4 @@
-import type { ConversionResult, ConversionSettings, DrawingDocument, Layer, RasterImage, RGBA } from '../engine';
+import type { ConversionResult, ConversionSettings, DrawingDocument, Layer, RasterImage, RGBA, ReconstructionStyle } from '../engine';
 import type { Recognition } from '../recognition';
 import { createDocument, defaultSettings } from '../engine';
 
@@ -37,7 +37,8 @@ export class LabState {
    * How the method is chosen. 'auto': from the category (the player's choice, else recognition);
    * 'manual': settings.method exactly as set.
    */
-  recon: { selection: 'auto' | 'manual'; recognize: boolean; category: string | null } = { selection: 'auto', recognize: true, category: null };
+  recon: { selection: 'auto' | 'manual'; recognize: boolean; category: string | null; style: ReconstructionStyle } =
+    { selection: 'auto', recognize: true, category: null, style: 'drawing' };
   /** Latest recognition of the drawing (null = not run / unavailable). */
   recognition: Recognition | null = null;
   recognizerStatus: 'loading' | 'ready' | 'unavailable' = 'loading';

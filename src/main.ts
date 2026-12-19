@@ -59,7 +59,7 @@ function convertNow(): Promise<void> {
   let job;
   if (state.recon.selection === 'auto') {
     const recognition = recognizeNow();
-    job = client.reconstruct({ ...req, selection: 'auto', category: state.recon.category, recognition: recognition && !recognition.skipped ? recognition : null });
+    job = client.reconstruct({ ...req, selection: 'auto', style: state.recon.style, category: state.recon.category, recognition: recognition && !recognition.skipped ? recognition : null });
   } else {
     state.recognition = null;
     job = client.reconstruct({ ...req, selection: 'manual' });
@@ -235,7 +235,14 @@ function buildViewToolbar(): void {
     viewport.setProjection(b.dataset.proj as 'perspective' | 'orthographic');
     host.querySelectorAll('[data-proj]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   }));
-  host.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => b.addEventListener('click', () => viewport.setView(b.dataset.view as ViewName)));
+  host.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => b.addEventListener('click', () => {
+    const view = b.dataset.view as ViewName;
+    if (view === 'front') {
+      viewport.setProjection('orthographic');
+      host.querySelectorAll<HTMLButtonElement>('[data-proj]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.proj === 'orthographic')));
+    }
+    viewport.setView(view);
+  }));
   host.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.addEventListener('click', () => {
     viewport.setMode(b.dataset.mode as DisplayMode);
     host.querySelectorAll('[data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
@@ -270,7 +277,7 @@ function refreshObjectPanel(): void { updateObjectPanel($('#settings-body'), sta
 
 /** The settings the automatic result used (method, category parameters, fill, density). */
 function settingsUsed(base: ConversionSettings, method: ConversionMethod, categoryId: string | null): ConversionSettings {
-  const s = settingsFor(base, method, categoryId);
+  const s = settingsFor(base, method, categoryId, [], state.recon.style);
   const cat = categoryId ? registry.categories.get(categoryId) : undefined;
   if (cat && FAMILIES[cat.family].fillOutline && base.preset !== 'faithful') s.repairs = { ...s.repairs, fillEnclosedRegions: true };
   if (cat?.densityKgPerM3) s.material = { ...s.material, densityKgPerM3: cat.densityKgPerM3 };
@@ -322,7 +329,8 @@ async function loadGallery(id: string): Promise<void> {
   state.activeLayerId = doc.layers[0].id;
   state.settings = settingsForItem(g);
   // Category items demonstrate automatic reconstruction; the others are plain conversion regression cases.
-  state.recon = g.category ? { selection: 'auto', recognize: true, category: g.category } : { selection: 'manual', recognize: true, category: null };
+  state.recon = g.category ? { selection: 'auto', recognize: true, category: g.category, style: state.recon.style } :
+    { selection: 'manual', recognize: true, category: null, style: state.recon.style };
   editor.reset(); syncRail(); buildToolOptions(); rerenderSettings();
   state.emit('doc');
   await convertNow();
