@@ -4,6 +4,30 @@ import { expectNoErrors, lab, openLab } from './lab';
 const recon = (page: import('@playwright/test').Page) => page.evaluate(() => (window as any).__lab.settle());
 
 test.describe('Category-aware reconstruction', () => {
+  test('default organic style preserves the drawing; standardized is still selectable', async ({ page }) => {
+    await openLab(page);
+    const r: any = await lab.loadGallery(page, 'apple-asymmetric');
+    expect(r).toMatchObject({ ok: true, method: 'inflate', parts: 2, closed: true });
+    expect(r.codes).toContain('DRAWING_FIDELITY');
+    await page.getByTestId('view-front').click();
+    await expect(page.locator('[data-proj=orthographic]')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('setting-reconstruction-style').selectOption('standardized');
+    await expect.poll(async () => ((await recon(page)) as any).method).toBe('ellipsoid');
+    await page.getByTestId('setting-reconstruction-style').selectOption('drawing');
+    await expect.poll(async () => ((await recon(page)) as any).method).toBe('inflate');
+  });
+  test('apple stem is a separate solid and the lab labels multipart reconstruction', async ({ page }) => {
+    const errors = await openLab(page);
+    const r: any = await lab.loadGallery(page, 'apple-stem');
+    expect(r).toMatchObject({ ok: true, parts: 2, closed: true });
+    expect(r.codes).toContain('MULTIPART_RECONSTRUCTION');
+    expect(r.reconstruction.animationReadiness).toBe('static');
+    await expect(page.getByTestId('reconstruction')).toContainText('Multipart reconstruction');
+    await page.getByTestId('view-iso').click();
+    await page.getByTestId('mode-collision').click();
+    expect(await page.evaluate(() => (window as any).__lab.viewport.helpers.children.length)).toBeGreaterThan(0);
+    await expectNoErrors(errors);
+  });
   test('basketball becomes a sphere with sphere collision', async ({ page }) => {
     const errors = await openLab(page);
     const r: any = await lab.loadGallery(page, 'basketball');

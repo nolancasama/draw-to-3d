@@ -273,7 +273,7 @@ export interface PhysicalProperties {
 export interface MeshPart {
   /** Stable for identical input: `part-<componentIndex>`. */
   id: string;
-  /** Index of the disconnected foreground component this part came from. */
+  /** Index of the disconnected foreground component, or of a detected semantic part in multipart reconstruction. */
   componentIndex: number;
   positions: Float32Array;   // xyz, meters, world space
   normals: Float32Array;     // xyz, unit length
@@ -480,8 +480,9 @@ export interface ConversionResult {
   formatVersion: number;
   method: ConversionMethod;
   parts: MeshPart[];
-  /** Full-resolution drawing with colours bled into transparent pixels (alpha forced to 255)
-   *  so edges never sample black/transparent. null when ok === false. */
+  /** Drawing with colours bled into transparent pixels (alpha forced to 255), or a padded
+   *  atlas of isolated part textures for multipart reconstruction. UVs address this image.
+   *  null when ok === false. */
   texture: RasterImage | null;
   materials: MaterialDescription[];
   /** Over all parts. Volume/mass/COM/inertia available only if every part is closed. */

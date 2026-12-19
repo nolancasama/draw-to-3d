@@ -1,4 +1,4 @@
-import { applyQuality, createRegistry, defaultSettings, FAMILIES, listMethods, withMethod, type ConversionMethod, type ConversionSettings, type QualityPreset } from '../engine';
+import { applyQuality, createRegistry, defaultSettings, listMethods, withMethod, type ConversionMethod, type ConversionSettings, type QualityPreset } from '../engine';
 import { hexToRgba, rgbaToHex, type LabState } from './state';
 
 type S = ConversionSettings;
@@ -164,19 +164,22 @@ const CATEGORY_OPTIONS = [...REGISTRY.categories.values()].sort((a, b) => a.name
 function buildObject(state: LabState, changed: () => void, hooks: ObjectHooks): HTMLElement {
   const box = el('div', 'section');
   box.dataset.section = 'object';
-  box.append(head('What is it?', () => { state.recon = { selection: 'auto', recognize: true, category: null }; changed(); }, 'Reset'));
+  box.append(head('What is it?', () => { state.recon = { selection: 'auto', recognize: true, category: null, style: 'drawing' }; changed(); }, 'Reset'));
   const r = state.recon;
   box.append(segField('Method', [['auto', 'Automatic'], ['manual', 'Manual']], r.selection, (v) => {
     if (v === 'manual') { hooks.fineTune(); return; }
     state.recon.selection = 'auto'; changed();
   }, 'recon'));
   if (r.selection === 'auto') {
+    box.append(selectRow('3D style', [['drawing', 'Faithful 3D (keep drawing)'], ['standardized', 'Standardized 3D (fit shape)']], r.style, (v) => {
+      state.recon.style = v === 'standardized' ? 'standardized' : 'drawing'; changed();
+    }, 'reconstruction-style'));
     const row = el('div', 'field');
     const l = el('label'); l.textContent = 'Object';
     const sel = document.createElement('select');
     sel.dataset.testid = 'category-select';
     sel.append(new Option(r.recognize ? 'Let the lab guess' : 'Not set (generic)', ''));
-    for (const c of CATEGORY_OPTIONS) sel.append(new Option(`${c.name} · ${FAMILIES[c.family].label.toLowerCase()}`, c.id));
+    for (const c of CATEGORY_OPTIONS) sel.append(new Option(c.name, c.id));
     sel.value = r.category ?? '';
     sel.addEventListener('change', () => hooks.pickCategory(sel.value || null));
     row.append(l, sel);
@@ -189,7 +192,7 @@ function buildObject(state: LabState, changed: () => void, hooks: ObjectHooks): 
     const crow = el('div', 'field'); crow.append(lab); box.append(crow);
     const rec = el('div', 'recog'); rec.id = 'recog-box'; rec.dataset.testid = 'recognition';
     box.append(rec);
-    box.append(note('Automatic: what the drawing is decides the method (sphere, container, inflation…). Generic drawings keep the manual method.'));
+    box.append(note('Faithful 3D keeps organic silhouettes, infers depth and preserves front colours. Standardized 3D fits regular shapes. The repair preset is separate.'));
   } else {
     box.append(selectRow('Method', listMethods().map((m) => [m.id, m.label]), state.settings.method.method, (v) => {
       state.settings = withMethod(state.settings, v as ConversionMethod); changed();
@@ -218,11 +221,12 @@ export function updateObjectPanel(host: HTMLElement, state: LabState, hooks: Obj
   if (!box) return;
   const rec = state.recognition;
   const info = state.result?.reconstruction;
+  const usedLabel = info && state.result?.diagnostics.messages.some(m => m.code === 'MULTIPART_RECONSTRUCTION') ? 'Multipart reconstruction' : info ? methodName(info.usedMethod) : '';
   const lines: string[] = [];
   const escTxt = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   if (state.recon.category) {
     const c = REGISTRY.categories.get(state.recon.category);
-    lines.push(`<div class="recog-main">Chosen: <b>${escTxt(c?.name ?? state.recon.category)}</b>${info ? ` → ${escTxt(methodName(info.usedMethod))}` : ''}</div>`);
+    lines.push(`<div class="recog-main">Chosen: <b>${escTxt(c?.name ?? state.recon.category)}</b>${info ? ` → ${escTxt(usedLabel)}` : ''}</div>`);
   } else if (!state.recon.recognize) {
     lines.push('<div class="recog-main">Recognition is off: pick what the drawing is, or use the generic method.</div>');
   } else if (state.recognizerStatus === 'loading') {
@@ -234,7 +238,7 @@ export function updateObjectPanel(host: HTMLElement, state: LabState, hooks: Obj
   } else if (rec?.skipped === 'no-strokes') {
     lines.push('<div class="recog-main">No pen strokes to recognise (imported image). Pick what it is.</div>');
   } else if (info && info.source === 'recognized') {
-    lines.push(`<div class="recog-main">Looks like <b>${escTxt(info.categoryName ?? '')}</b> (${pct(info.confidence ?? 0)}) → ${escTxt(methodName(info.usedMethod))}</div>`);
+    lines.push(`<div class="recog-main">Looks like <b>${escTxt(info.categoryName ?? '')}</b> (${pct(info.confidence ?? 0)}) → ${escTxt(usedLabel)}</div>`);
   } else if (info && info.needsConfirmation) {
     lines.push(`<div class="recog-main">Not sure what this is: used ${escTxt(methodName(info.usedMethod))}. Is it…</div>`);
   }

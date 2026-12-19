@@ -471,3 +471,74 @@ usage limit).**
 - An Anatomy row in the Reconstruction table gives the status, view,
   confidence, drawn and inferred parts, or the fallback reason.
 - The original drawing and contours already had views.
+
+## 2026-12-19 — Semantic multipart reconstruction, first increment
+
+- Add optional registry `structure` (registry version 2) and try the structural
+  planner before the existing family chain, only in automatic, non-faithful mode.
+  Manual `convert()` and faithful reconstruction are unchanged. This is not a new
+  primitive or a predefined model: each detected part is converted from its own
+  source pixels by the existing methods. Missing/ambiguous parts or a failed
+  sub-conversion fall back atomically to the original chain with a diagnostic.
+- Structures: fruit/root with top attachments (apple, pear, orange, strawberry,
+  carrot); cap/stalk (mushroom); stacked rounded volumes (snowman). Use colour
+  components plus position/size/protrusion evidence for stems/leaves, and stable
+  silhouette width changes for caps and stacked volumes. Marks inside a body remain
+  paint. No missing appendages are invented. Dark/brown components are detected
+  independently so an outlined apple does not absorb a connected brown stem.
+- Each part gets its own cropped raster, geometry and texture. Their textures are
+  packed into one padded atlas and UVs remapped. The existing v2 serialized shape
+  is unchanged: texture size is independently encoded and UVs already address it.
+  Clarify texture and component-index comments in the frozen contract; no format
+  migration needed. Per-part methods/roles are disclosed in `reconstruction.inferred`;
+  `method`/`usedMethod` refer to the primary part. The lab labels multipart results.
+- Assemble in the existing world coordinates (+Y up, Z=0 centre plane); attach
+  a detected stem at the body's top centre, preserve stem lean, attach drawn leaves,
+  stack rounded volumes/cap above the supporting part. Re-centre and ground the
+  entire assembly. Final meshes are revalidated, collision IDs remapped, and the
+  aggregate triangle/contour/atlas budgets checked. Internal stem spines are not
+  advertised as a whole-object animation rig.
+- The small overlaps at joints keep parts connected but are not a Boolean union.
+  Part measurements remain valid; aggregate volume/mass/COM/inertia are explicitly
+  unavailable rather than double-counted. Surface area is the sum of mesh areas,
+  including joints. No change to the profile API or Godot port.
+- Intentionally conservative first increment: colour/position heuristics do not
+  infer arbitrary monochrome stems or same-coloured/occluded attachments. Large
+  inputs (long side > 1600 px), low-confidence recognition, failed budgets and
+  ambiguous silhouettes use the old pipeline. Anatomy, hidden limbs, handles,
+  cluster/topology reconstruction, and rigging are still future work.
+
+## 2026-12-19 — Drawing-preserving reconstruction style
+
+- Automatic reconstruction defaults to `ReconstructRequest.style = 'drawing'`
+  (lab: **Faithful 3D**). Fruit/root structures, potatoes and existing organic
+  categories use a contour-constrained inflated body. Fruit depths are chosen
+  by category; thin leaves, fins and stems retain their own local thickness.
+  `style: 'standardized'` selects the preceding family/multipart pipeline.
+  True spheres, hollow containers, tubes, manufactured shapes, mushroom and
+  stacked-snowman assemblies retain their prior methods.
+- Style is independent of the existing extraction/repair preset. Manual
+  conversion and the strict `faithful` repair preset retain their previous
+  behaviour (no semantic assembly). The new request field is optional and only
+  applies to automatic category reconstruction. No persisted contract or format
+  version changes: the new style is a runtime planner option, not a project
+  setting. The registry data format itself is unchanged.
+- The internal optional conversion flag supplies the built texture to the
+  inflation method: front UVs sample the drawing projection directly except
+  for detected outer-outline ink at the steep rim. It is sampled inward
+  so the ink does not stretch into a black belt when the model rotates.
+  Interior paint stays in its original location. Back-facing geometry samples a representative
+  interior texel (or the explicit solid back colour). Duplicate rim vertices
+  permit a UV seam but are welded for mesh validation. Unseen colour patterns
+  are not inferred as fact; switch to Standardized for mirrored back textures.
+- For recognized fruit parts, stems are inflated from their own curved outline
+  and attached at the drawn lateral position to the highest actual mesh
+  surface at that x, at inferred centre-plane depth. Keep the slight joint
+  overlap; leaves attach to the stem or local body surface. Fallbacks remain
+  available and no new parts are invented.
+- Front view switches the lab to orthographic projection for a fair silhouette
+  comparison; softened preview lighting retains more of the drawn colours.
+  Regression tests measure orthographic overlap with an asymmetric apple,
+  confirm its paint and off-centre stem, verify depth, back texture, closed
+  solids and standardized compatibility. Exact unseen anatomy, a truly
+  spherical side profile for every fruit, and hidden details are not guaranteed.

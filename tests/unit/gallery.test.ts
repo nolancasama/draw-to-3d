@@ -7,6 +7,7 @@ describe('gallery regression', () => {
     test(g.id, () => {
       const r = convertItem(g);
       const e = g.expect;
+      const multipart = codes(r).includes('MULTIPART_RECONSTRUCTION');
       expect(r.ok, JSON.stringify(r.diagnostics.messages)).toBe(e.ok);
       if (e.components !== undefined) {
         expect(r.diagnostics.stats.components).toBe(e.components);
@@ -27,7 +28,7 @@ describe('gallery regression', () => {
           expect(v.nonFiniteValues).toBe(0);
           expect(p.properties.volume.available).toBe(true);
         }
-        expect(r.properties?.mass.available).toBe(true);
+        expect(r.properties?.mass.available).toBe(!multipart);
       }
       if (r.ok) {
         // placement convention: lowest point on y = 0, centred in x, depth centred on z = 0
@@ -35,7 +36,8 @@ describe('gallery regression', () => {
         expect(b.min[1]).toBeCloseTo(0, 6);
         expect(b.min[0] + b.max[0]).toBeCloseTo(0, 5);
         expect(b.min[2] + b.max[2]).toBeCloseTo(0, 6);
-        expect(r.texture!.data.length).toBe(g.document.width * g.document.height * 4);
+        expect(r.texture!.data.length).toBe(r.texture!.width * r.texture!.height * 4);
+        if (!multipart) expect(r.texture!.data.length).toBe(g.document.width * g.document.height * 4);
         // groups are contiguous and cover all indices
         for (const p of r.parts) {
           let at = 0;

@@ -11,6 +11,23 @@ The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
 Live: https://nolancasama.github.io/draw-to-3d/
 
+Phase 3, first increment (2026-12-19): optional semantic multipart planner for
+apple, pear, orange, strawberry, carrot, mushroom and snowman. In Assisted/Auto,
+detect supported parts, reconstruct them separately, attach them in 3D and use
+a padded texture atlas. Plain `convert`, manual mode and faithful mode remain
+unchanged. Ambiguous drawings use the original family chain and report a fallback.
+No unknown parts or hidden anatomy are synthesized. The atlas and separate
+parts work with the existing format v2. Aggregate volume/mass are unavailable
+for overlapping attachments (individual parts still have valid measurements).
+See DESIGN_DECISIONS for limitations and the new gallery/unit tests.
+
+Phase 3 verification: 197 engine unit tests passed and production build passed
+in the Linux execution environment. Offline mesh previews from two angles were
+reviewed for apple (with/without leaf), pear, carrot, mushroom and snowman. The
+apple stem is centred and separate; snowball joints can retain some outline
+ink. Browser/Chromebook testing is still pending (the Chromium download was
+blocked in this execution environment).
+
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
   `src/engine/types.ts`, contract version 3 (additive over v2).
@@ -74,6 +91,8 @@ Live: https://nolancasama.github.io/draw-to-3d/
   (a few percent).
 - Hidden far legs are mirror copies of the near legs.
 - Front-view quadrupeds get only the legs that were drawn.
+- Some real cups are perspective drawings that do not revolve. They fall back to
+  inflation, with METHOD_FALLBACK and CAPABILITY_LOST.
 - Inherited from Phase 2: lathe ink specks, coarse-polygon facets,
   recognition top-1 accuracy of 78%, and a main bundle of about 620 kB.
 
@@ -86,7 +105,9 @@ Live: https://nolancasama.github.io/draw-to-3d/
    `tests/unit/anatomy-heldout.test.ts` as it improves.
 3. Procedural animation (walk, tail wag, head turn) on the rig. Then, once
    quadrupeds hold up, the next family templates (bird, fish).
-4. Integrate into Magic Stationery only after the above.
+4. Extend semantic multipart reconstruction (fruit-top, root-top, cap-stalk,
+   stacked-round today) to clustered volumes, handles and structural assemblies.
+5. Integrate into Magic Stationery only after the above.
 
 ## Codex / delegated work
 None in flight.

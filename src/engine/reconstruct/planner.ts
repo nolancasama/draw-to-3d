@@ -7,6 +7,7 @@ import { ANATOMY_FAMILIES_IMPLEMENTED, ANATOMY_MIN_CONFIDENCE } from '../anatomy
 import { convert } from '../convert';
 import { computeProperties } from '../mesh/properties';
 import { defaultMethodSettings } from '../settings';
+import { tryMultipart } from './multipart';
 import type {
   ConversionMethod, ConversionResult, ConversionSettings, ConvertRequest, Diagnostic, DrawingDocument, MethodSettings, RGBA,
   RecognitionResult, ReconstructionInfo,
@@ -26,6 +27,8 @@ export interface ReconstructRequest extends ConvertRequest {
   recognition?: RecognitionResult | null;
   /** 'manual' converts with settings.method exactly as given. Default 'auto'. */
   selection?: 'auto' | 'manual';
+  /** Drawing-preserving organic volumes (default), or the original fitted methods. */
+  style?: ReconstructionStyle;
   /** Extra or overriding category definitions (plain data, so it can cross a worker boundary). */
   categories?: CategoryDefinition[];
   /** Confidence needed to act on recognition without confirmation. */
@@ -84,6 +87,19 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
     message: `Built as ${b.parts.length} body parts (${b.anatomy.parts.map((p) => p.id).join(', ')}). Total volume counts the small overlaps at the joints.` });
   if (req.debug && r.diagnostics.stages) r.diagnostics.stages.anatomy = layout.debug;
   return { status: 'built', inferred: b.anatomy.inferred };
+}
+export type ReconstructionStyle = 'drawing' | 'standardized';
+
+/** Only categories whose forms are meaningfully organic use silhouette inflation.
+ * True spheres, containers, tubes and manufactured shapes retain their structural methods. */
+function drawingStep(cat: CategoryDefinition | null): MethodStep | null {
+  if (!cat) return null;
+  const depths: Record<string, number> = { apple: 1.12, pear: 1.08, orange: 1.04, carrot: 0.95, strawberry: 0.92, potato: 0.85 };
+  if (cat.structure === 'fruit-top' || cat.structure === 'root-top' || cat.id === 'potato')
+    return { method: 'inflate', params: { thickness: depths[cat.id] ?? 1 } };
+  if (cat.family === 'organic' && !cat.structure)
+    return { method: 'inflate' };
+  return null;
 }
 
 /** Errors that mean "this method can't represent the drawing": try the next one. Others stop. */
@@ -169,19 +185,26 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   }
 
   const family: FamilyDefinition | null = category ? FAMILIES[category.family] : null;
-  const chain: MethodStep[] = family ? family.chain : [{ method: base.method.method }];
+  const preferred = req.style !== 'standardized' && base.preset !== 'faithful' ? drawingStep(category) : null;
+  const chain: MethodStep[] = preferred && family ? [preferred, ...family.chain.filter(s => s.method !== preferred.method)] :
+    family ? family.chain : [{ method: base.method.method }];
   const fallbacks: ReconstructionInfo['fallbacks'] = [];
   const extraMessages: Diagnostic[] = [];
 
-  let result: ConversionResult | null = null;
-  let usedSettings = base;
-  for (let i = 0; i < chain.length; i++) {
+  const multipart = selection === 'auto' && category?.structure && base.preset !== 'faithful'
+    ? tryMultipart(req, category, chain, (step, cat) => stepSettings(base, step, cat), !!preferred) : null;
+  let result: ConversionResult | null = multipart?.result ?? null;
+  let usedSettings = multipart?.settings ?? base;
+  if (!multipart && selection === 'auto' && category?.structure && base.preset !== 'faithful') {
+    extraMessages.push({ severity: 'info', code: 'MULTIPART_FALLBACK', message: 'Separate parts could not be identified and built reliably. Used the existing shape reconstruction instead.' });
+  }
+  for (let i = 0; !multipart && i < chain.length; i++) {
     let s = family ? stepSettings(base, chain[i], category) : base;
     if (family && category) {
       if (family.fillOutline && base.preset !== 'faithful') s = { ...s, repairs: { ...s.repairs, fillEnclosedRegions: true } };
       if (category.densityKgPerM3) s = { ...s, material: { ...s.material, densityKgPerM3: category.densityKgPerM3 } };
     }
-    const r = convert({ drawing: req.drawing, assets: req.assets, settings: s, debug: req.debug });
+    const r = convert({ drawing: req.drawing, assets: req.assets, settings: s, debug: req.debug }, !!preferred && s.method.method === 'inflate');
     const blocking = r.diagnostics.messages.find((m) => m.severity === 'error');
     if (r.ok || i === chain.length - 1 || !blocking || !RETRYABLE.has(blocking.code)) { result = r; usedSettings = s; break; }
     fallbacks.push({ method: chain[i].method, reason: blocking.message });
@@ -193,6 +216,10 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   const hollow = r.parts.some((p) => p.capacity !== undefined);
   const capacity = hollow ? r.parts.reduce((a, p) => a + (p.capacity ?? 0), 0) : null;
   const spine = !!r.spines?.length;
+  const preserved = !!preferred && used === 'inflate' && r.ok && anatomy.status !== 'built';
+  if (preserved) extraMessages.push({ severity: 'info', code: 'DRAWING_FIDELITY',
+    message: 'Faithful 3D retains the repaired front outline and drawn colours. Depth is inferred from local thickness. ' +
+      (usedSettings.method.backFace === 'solid' ? 'The back uses your selected colour.' : 'Unseen backs use a representative interior colour.') });
 
   if (fallbacks.length && r.ok) {
     extraMessages.push({ severity: 'warning', code: 'METHOD_FALLBACK',
@@ -225,7 +252,10 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   r.reconstruction = {
     source, category: category?.id ?? null, categoryName: category?.name ?? null, confidence, alternatives, needsConfirmation,
     family: family?.id ?? null, requestedMethod: requested, usedMethod: used, fallbacks,
-    inferred: r.ok ? [...(anatomy.status === 'built' ? [] : inferredFor(r, usedSettings)), ...(anatomy.inferred ?? [])] : [],
+    inferred: !r.ok ? [] : anatomy.status === 'built' ? anatomy.inferred ?? [] : multipart?.inferred ?? (preserved ? [
+      'The front retains its drawn silhouette and projected colour. Depth is inferred from the outline and category.',
+      usedSettings.method.backFace === 'solid' ? 'The back uses your selected solid colour.' : 'Unseen back surfaces use a representative interior colour, not a mirrored drawing.',
+    ] : inferredFor(r, usedSettings)),
     capabilities: { hollow, capacityM3: capacity, spine: spine && anatomy.status !== 'built', articulated: anatomy.status === 'built' },
     animationReadiness: anatomy.status === 'built' ? 'rig' : spine ? 'spine' : 'static',
     anatomy: anatomy.status,
@@ -235,10 +265,11 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
 }
 
 /** The settings reconstruct() actually used (handy for "switch to manual with this method"). */
-export function settingsFor(base: ConversionSettings, method: ConversionMethod, categoryId: string | null, extra: CategoryDefinition[] = []): ConversionSettings {
+export function settingsFor(base: ConversionSettings, method: ConversionMethod, categoryId: string | null, extra: CategoryDefinition[] = [], style: ReconstructionStyle = 'drawing'): ConversionSettings {
   const reg = createRegistry(extra);
   const cat = categoryId ? reg.categories.get(categoryId) ?? null : null;
   const fam = cat ? FAMILIES[cat.family] : null;
-  const step = fam?.chain.find((s) => s.method === method) ?? { method };
+  const preferred = style === 'drawing' && base.preset !== 'faithful' ? drawingStep(cat) : null;
+  const step = preferred?.method === method ? preferred : fam?.chain.find((s) => s.method === method) ?? { method };
   return stepSettings(base, step, cat);
 }

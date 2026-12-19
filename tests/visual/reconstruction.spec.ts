@@ -4,6 +4,7 @@ import { lab, openLab } from '../e2e/lab';
 
 const ITEMS = [
   'basketball', 'baseball', 'egg', 'watermelon', 'bottle-3d', 'vase', 'cup', 'mug-handle', 'bowl',
+  'apple-stem', 'apple-leaf', 'apple-asymmetric', 'mushroom-parts', 'snowman-parts',
   'cloud', 'teddy', 'fish-3d', 'irregular-fruit', 'snake-curved', 'snake-coiled', 'worm',
   'qd-cup-1', 'qd-teddy-bear-1', 'qd-snake-1', 'qd-light-bulb-1',
 ];
@@ -19,6 +20,12 @@ test('capture reconstruction screenshots', async ({ page }) => {
     await page.getByTestId('view-iso').click();
     await page.waitForTimeout(600);
     await (id.startsWith('qd-') ? page : host).screenshot({ path: `test-results/evidence/recon-${id}.png` });
+  }
+  await lab.loadGallery(page, 'apple-asymmetric');
+  for (const view of ['front', 'right', 'back', 'top']) {
+    await page.getByTestId(`view-${view}`).click();
+    await page.waitForTimeout(300);
+    await host.screenshot({ path: `test-results/evidence/recon-apple-asymmetric-${view}.png` });
   }
   await lab.loadGallery(page, 'cup');
   await page.getByTestId('mode-collision').click();
