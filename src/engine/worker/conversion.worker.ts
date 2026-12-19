@@ -8,7 +8,10 @@ export interface WorkerReply { jobId: number; result: ConversionResult }
 
 function transferables(r: ConversionResult): Transferable[] {
   const out: Transferable[] = [];
-  for (const p of r.parts) out.push(p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer);
+  for (const p of r.parts) {
+    out.push(p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer);
+    if (p.skin) out.push(p.skin.joints.buffer, p.skin.weights.buffer);
+  }
   if (r.texture) out.push(r.texture.data.buffer);
   return [...new Set(out)]; // a buffer listed twice makes postMessage throw
 }

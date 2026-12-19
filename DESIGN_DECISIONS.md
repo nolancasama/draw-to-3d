@@ -564,3 +564,47 @@ limbs looked strange. Three causes were found in the 3D build.
 - **Limb stripes.** Leg and tail tubes sample their texture inside the measured
   outline width, as the plain tube method does. Previously the outline wrapped
   around the tubes as dark stripes.
+
+## 2026-12-19 — Animals are one continuous skinned body, not assembled parts
+
+The user's review said the separate-part model looked like two shapes put
+together: the head and the body, and likewise the limbs. The limbs pinched at
+their ends, and the profile did not resemble the 2D drawing.
+
+**Decision.** The anatomy layout no longer builds geometry per part.
+- The drawn outline is inflated once by `convert()`, with a per-point depth
+  (`anatomy/thickness.ts`):
+  - **Local thickness:** the radius of the largest inscribed disc covering the
+    point. With a circular profile this gives every limb, the head and the
+    torso a round section at its own drawn width.
+  - **Role depth:** torso 0.78, head 0.9, legs 0.95, ears 0.3.
+  - Both are blurred across part boundaries (about 0.3 × the torso radius), so
+    a leg widens into the body as a fillet.
+- The parts survive as per-vertex skin weights (`MeshPart.skin`, contract v4)
+  and the existing rig. Near/far legs and ears are offset in depth by weight.
+  Inferred far legs are the only separate meshes.
+- The outer outline and the join lines are recoloured with the neighbouring
+  interior colour, so they no longer wrap the 3D surface as dark bands.
+  - A join line is an outline-coloured stroke connected to the outline, near a
+    cut. Eyes and markings are separate, so they stay.
+- Each part's unseen side takes its own representative colour.
+
+**Why.**
+- The silhouette is the drawing by construction (a unit test compares it
+  with the single-body result).
+- Joins are seamless.
+- Limbs keep their drawn width to the end (a unit test checks foot depth
+  against mid-leg depth).
+- One skinned mesh is the standard animation form.
+- It is faster: 183 ms median, against 262 ms.
+
+**Rejected.**
+- **Separate meshes blended with an SDF and marching cubes:** heavier on
+  Chromebooks, and it loses the exact drawn silhouette.
+- **Keeping tube limbs with flat feet:** that still rebuilds limbs from a
+  centre line instead of the drawing.
+
+**Known limits.**
+- Legs drawn as single lines stay line-thin.
+- Depth offsets shear the body slightly at leg joins.
+- GLB export does not carry the skin yet.

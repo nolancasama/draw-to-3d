@@ -51,6 +51,13 @@ export interface MethodContext {
   settings: ConversionSettings;
   /** Present only for automatic drawing-preserving inflation. */
   drawingTexture?: RasterImage;
+  /**
+   * Inflation only: half-depth (metres) at document point (x, y), `d` px inside the outline.
+   * Replaces the global profile; used by anatomical reconstruction for per-part thickness.
+   */
+  heightAt?: (x: number, y: number, d: number) => number;
+  /** Drawing-preserving inflation only: texture UV of the representative colour for the unseen side at (x, y). */
+  backUVAt?: (x: number, y: number) => [number, number] | null;
 }
 
 /** Shared interface every conversion method implements. */

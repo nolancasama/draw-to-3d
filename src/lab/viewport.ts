@@ -26,6 +26,7 @@ export class Viewport {
   private helpers = new THREE.Group();
   /** Per-part flat materials for the anatomy debug modes (disposed with the object). */
   private partMats: THREE.MeshStandardMaterial[] = [];
+  private skinMat: THREE.MeshStandardMaterial | null = null;
   private key: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private grid: THREE.GridHelper;
@@ -202,8 +203,9 @@ export class Viewport {
 
   private clearObject(): void {
     this.clearHelpers();
-    for (const m of this.partMats) m.dispose();
+    for (const m of this.partMats) m?.dispose(); // sparse: indexed by rig part
     this.partMats = [];
+    this.skinMat?.dispose(); this.skinMat = null;
     if (this.built) { disposeObject(this.built.group); this.built = null; }
     for (const c of this.compare) {
       disposeObject(c.built.group);
@@ -262,25 +264,51 @@ export class Viewport {
     for (const mesh of b.meshes) {
       if (mesh.userData.restMaterial) mesh.material = mesh.userData.restMaterial;
       mesh.position.set(0, 0, 0);
+      const rest = mesh.userData.restPositions as Float32Array | undefined;
+      if (rest) { (mesh.geometry.getAttribute('position').array as Float32Array).set(rest); mesh.geometry.getAttribute('position').needsUpdate = true; mesh.geometry.computeBoundingSphere(); }
     }
     if (!a) return;
     const byMesh = new Map(a.parts.map((p, i) => [p.meshPartId, { p, i }]));
     if (this.mode === 'parts' || this.mode === 'exploded') {
       const root = a.parts.find((p) => p.parent === null);
       const span = Math.max(this.size.x, this.size.y, this.size.z);
+      // Each part's exploded offset: away from the torso along its pivot direction.
+      const offset = a.parts.map((p) => {
+        if (!root || !p.parent) return new THREE.Vector3();
+        const d = new THREE.Vector3(...p.pivot).sub(new THREE.Vector3(...root.pivot));
+        if (d.lengthSq() < 1e-12) d.set(0, 1, 0);
+        // Grandchildren (ears, muzzle) move a little further than their parent.
+        return d.normalize().multiplyScalar(span * 0.22 * (p.parent === root.id ? 1 : 1.5));
+      });
+      const skinned = new Map((this.result?.parts ?? []).filter((p) => p.skin).map((p) => [p.id, p.skin!]));
       for (const mesh of b.meshes) {
+        const skin = skinned.get(mesh.name);
+        if (skin) {
+          // One continuous body: colour each vertex by its weights; explode by moving vertices.
+          if (!mesh.userData.restMaterial) mesh.userData.restMaterial = mesh.material;
+          const geo = mesh.geometry, n = geo.getAttribute('position').count;
+          const colours = new Float32Array(n * 3), c = new THREE.Color();
+          const pos = geo.getAttribute('position').array as Float32Array;
+          if (this.mode === 'exploded' && !mesh.userData.restPositions) mesh.userData.restPositions = pos.slice();
+          for (let v = 0; v < n; v++) for (let k = 0; k < 4; k++) {
+            const w = skin.weights[v * 4 + k];
+            if (!w) continue;
+            const j = skin.joints[v * 4 + k];
+            c.set(PART_COLORS[j % PART_COLORS.length]);
+            colours[3 * v] += c.r * w; colours[3 * v + 1] += c.g * w; colours[3 * v + 2] += c.b * w;
+            if (this.mode === 'exploded') { const o = offset[j]; pos[3 * v] += o.x * w; pos[3 * v + 1] += o.y * w; pos[3 * v + 2] += o.z * w; }
+          }
+          geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+          if (this.mode === 'exploded') { geo.getAttribute('position').needsUpdate = true; geo.computeBoundingSphere(); }
+          mesh.material = this.skinMat ?? (this.skinMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }));
+          continue;
+        }
         const e = byMesh.get(mesh.name);
         if (!e) continue;
         if (!mesh.userData.restMaterial) mesh.userData.restMaterial = mesh.material;
         const mat = this.partMats[e.i] ?? (this.partMats[e.i] = new THREE.MeshStandardMaterial({ color: PART_COLORS[e.i % PART_COLORS.length], roughness: 0.7 }));
         mesh.material = mat;
-        if (this.mode === 'exploded' && root && e.p.parent) {
-          const d = new THREE.Vector3(...e.p.pivot).sub(new THREE.Vector3(...root.pivot));
-          if (d.lengthSq() < 1e-12) d.set(0, 1, 0);
-          // Grandchildren (ears, muzzle) move a little further than their parent.
-          const depth = e.p.parent === root.id ? 1 : 1.5;
-          mesh.position.copy(d.normalize().multiplyScalar(span * 0.22 * depth));
-        }
+        if (this.mode === 'exploded') mesh.position.copy(offset[e.i]);
       }
     }
     if (this.mode === 'joints') {

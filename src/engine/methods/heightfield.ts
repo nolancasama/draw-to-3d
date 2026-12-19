@@ -286,7 +286,7 @@ function splitBoundaryChords(s: Sampling, constrained: Set<number>, n: number, e
  * Front surface z = +h, back z = -h. When `rim` is 0 front and back share the outline points
  * (inflation); otherwise side walls of height 2*rim join them (bevel).
  */
-function assemble(sm: Sampling, height: (d: number) => number, rim: number, ctx: MethodContext, inset: number,
+function assemble(sm: Sampling, height: (d: number, x: number, y: number) => number, rim: number, ctx: MethodContext, inset: number,
   side: { coloring: 'edge-sample' | 'solid' } | null): PartGeometry {
   const { frame } = ctx;
   const mpp = frame.metersPerPixel;
@@ -301,6 +301,8 @@ function assemble(sm: Sampling, height: (d: number) => number, rim: number, ctx:
   // black belt when rotated. Keep interior paint, but sample the rim inward.
   const w = Math.min(inset, 0.45 * sm.maxDist);
   const backUV = preserve && ctx.settings.method.backFace === 'through' ? inferredBackUV(sm, ctx.drawingTexture!) : null;
+  // Per-point representative colour (anatomy: each body part's own colour on its unseen side).
+  const backAt = backUV && ctx.backUVAt ? ctx.backUVAt : null;
   const uvOf = (i: number) => {
     let x = sm.pts[2 * i], y = sm.pts[2 * i + 1];
     if (i < sm.boundary) { x -= sm.outward[2 * i] * w; y -= sm.outward[2 * i + 1] * w; }
@@ -316,13 +318,14 @@ function assemble(sm: Sampling, height: (d: number) => number, rim: number, ctx:
   for (let i = 0; i < N; i++) {
     const x = worldX(frame, sm.pts[2 * i]), y = worldY(frame, sm.pts[2 * i + 1]);
     const [u, v] = uvOf(i);
-    const h = i < sm.boundary ? rim : height(sm.dist[i]);
+    const h = i < sm.boundary ? rim : height(sm.dist[i], sm.pts[2 * i], sm.pts[2 * i + 1]);
     const nrm: [number, number, number] | undefined = i < sm.boundary ? [sm.outward[2 * i], -sm.outward[2 * i + 1], 0] : undefined;
     front[i] = mb.vertex(x, y, h, u, v, nrm);
     // A separate UV seam does not change the closed geometry: positions are
     // welded by validation. The front retains the source projection apart from the rim.
+    const bu = backAt?.(sm.pts[2 * i], sm.pts[2 * i + 1]) ?? backUV;
     back[i] = rim === 0 && i < sm.boundary && !backUV ? front[i] :
-      mb.vertex(x, y, -h, backUV?.[0] ?? u, backUV?.[1] ?? v, nrm);
+      mb.vertex(x, y, -h, bu?.[0] ?? u, bu?.[1] ?? v, nrm);
   }
   for (let t = 0; t < sm.tris.length; t += 3) {
     const a = sm.tris[t], b = sm.tris[t + 1], c = sm.tris[t + 2];
@@ -437,7 +440,8 @@ export const inflateMethod: ConversionMethodImpl<InflateSettings> = {
     };
     const inset = ctx.drawingTexture && !(shape.outlineInk && shape.outlineInk >= 1)
       ? 0 : uvInset(shape);
-    return assemble(sm, height, 0, ctx, inset, null);
+    const heightAt = ctx.heightAt;
+    return assemble(sm, heightAt ? (d, x, y) => heightAt(x, y, d) : height, 0, ctx, inset, null);
   },
 
   materials(s, ctx) { return projectedMaterials(s, ctx); },

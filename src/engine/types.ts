@@ -25,8 +25,10 @@
  * 2 (2026-12-09): collision primitives, spines, reconstruction info, new methods.
  * 3 (2026-12-19): anatomical multipart reconstruction (AnatomyInfo, MeshPart.anatomyId,
  *   articulated/rig readiness). Additive: v2 consumers keep working.
+ * 4 (2026-12-19): anatomical animals are one continuous skinned body (MeshPart.skin) plus any
+ *   inferred far legs, instead of one mesh per part. Additive.
  */
-export const ENGINE_FORMAT_VERSION = 3;
+export const ENGINE_FORMAT_VERSION = 4;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -285,8 +287,14 @@ export interface MeshPart {
   properties: PhysicalProperties;
   /** Hollow containers only: volume of the open interior cavity, m³. */
   capacity?: number;
-  /** Anatomical reconstruction only: the AnatomyPart.id this mesh belongs to. */
+  /** Anatomical reconstruction only: the AnatomyPart.id this mesh belongs to (for a skinned body, its root). */
   anatomyId?: string;
+  /**
+   * Anatomical reconstruction only: per-vertex skinning, 4 influences per vertex. `joints` index
+   * ConversionResult.anatomy.parts; `weights` sum to 1. Present on the one continuous body mesh,
+   * whose drawn parts (head, legs, tail, ...) all bend from it.
+   */
+  skin?: { joints: Uint16Array; weights: Float32Array };
 }
 
 /**
@@ -567,6 +575,7 @@ export interface EngineDataFile {
     positions: number[]; normals: number[]; uvs: number[]; indices: number[];
     groups: MeshPart['groups']; validation: MeshValidation; properties: PhysicalProperties;
     anatomyId?: string;
+    skin?: { joints: number[]; weights: number[] };
   }[];
   materials: MaterialDescription[];
   properties: PhysicalProperties | null;

@@ -12,6 +12,7 @@ test('capture anatomy screenshots', async ({ page }) => {
   const host = page.locator('#viewport-host');
   for (const id of ITEMS) {
     await lab.loadGallery(page, id);
+    await lab.settle(page);
     await page.getByTestId('mode-texture').click();
     for (const v of VIEWS) {
       await page.getByTestId(`view-${v}`).click();

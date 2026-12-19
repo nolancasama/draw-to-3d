@@ -9,11 +9,14 @@ test('an outlined dog is built as body parts with a rig, and every anatomy view 
   await expect(page.getByTestId('anatomy-status')).toHaveText(/^built/);
   const a = await page.evaluate(() => {
     const r = (window as any).__lab.state.result;
-    return { parts: r.anatomy?.parts.map((p: any) => p.id), readiness: r.reconstruction.animationReadiness, meshes: r.parts.length };
+    return { parts: r.anatomy?.parts.map((p: any) => p.id), readiness: r.reconstruction.animationReadiness, meshes: r.parts.length,
+      inferred: r.anatomy?.parts.filter((p: any) => p.source === 'inferred').length, skinned: r.parts.filter((p: any) => p.skin).length };
   });
   expect(a.parts).toEqual(expect.arrayContaining(['torso', 'head', 'tail']));
   expect(a.readiness).toBe('rig');
-  expect(a.meshes).toBe(a.parts.length);
+  // One continuous skinned body, plus a mesh per hidden leg.
+  expect(a.skinned).toBe(1);
+  expect(a.meshes).toBe(1 + a.inferred);
   for (const m of ['parts', 'joints', 'exploded', 'texture']) await page.getByTestId(`mode-${m}`).click();
   await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.anatomy = true; l.state.emit('overlays'); });
   await page.waitForTimeout(200);

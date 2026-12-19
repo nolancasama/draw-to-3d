@@ -34,13 +34,23 @@ function isDocument(d: unknown): d is DrawingDocument {
   return !!d && typeof d === 'object' && Array.isArray((d as DrawingDocument).layers);
 }
 
-export function convert(req: ConvertRequest, preserveDrawing = false): ConversionResult {
+/** Engine-internal hooks (not part of the public request): used by anatomical reconstruction. */
+export interface ConvertHooks {
+  /** Inflation half-depth per document point; see MethodContext.heightAt. */
+  heightAt?: (x: number, y: number, d: number) => number;
+  /** Unseen-side colour per document point; see MethodContext.backUVAt. */
+  backUVAt?: (x: number, y: number) => [number, number] | null;
+  /** Receives the world frame and the re-centring shift (final world = frame mapping minus [dx, dy]). */
+  onFrame?: (frame: WorldFrame, dx: number, dy: number) => void;
+}
+
+export function convert(req: ConvertRequest, preserveDrawing = false, hooks: ConvertHooks = {}): ConversionResult {
   const t0 = now();
   const diagnostics = emptyDiagnostics();
   const method = (req?.settings?.method?.method ?? 'extrude') as ConversionResult['method'];
   let result: ConversionResult;
   try {
-    result = run(req, diagnostics, method, preserveDrawing);
+    result = run(req, diagnostics, method, preserveDrawing, hooks);
   } catch (e) {
     diagnostics.messages.push({
       severity: 'error', code: 'INTERNAL_ERROR',
@@ -57,7 +67,7 @@ function failed(diagnostics: Diagnostics, method: ConversionResult['method']): C
   return { ok: false, formatVersion: ENGINE_FORMAT_VERSION, method, parts: [], texture: null, materials: [], properties: null, diagnostics };
 }
 
-function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult['method'], preserveDrawing: boolean): ConversionResult {
+function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult['method'], preserveDrawing: boolean, hooks: ConvertHooks): ConversionResult {
   const msg = (m: Diagnostic) => diag.messages.push(m);
   const err = (code: string, message: string, suggestion?: string) => {
     msg({ severity: 'error', code, message, suggestion });
@@ -280,7 +290,7 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
   const paperMask = rep.records.some((r) => r.kind === 'fill-enclosed' || r.kind === 'fill-holes') ? rep.filledHoles : null;
   const drawingTexture = preserveDrawing && method.id === 'inflate' && settings.preset !== 'faithful'
     ? buildTexture(image, paper, paperMask, mask.width, k, settings.extraction.alphaThreshold, field.keyed) : undefined;
-  const ctx = { frame, settings, drawingTexture };
+  const ctx = { frame, settings, drawingTexture, heightAt: hooks.heightAt, backUVAt: hooks.backUVAt };
   if (method.check) {
     for (const s of shapes) {
       const why = method.check(s, settings.method, ctx);
@@ -331,6 +341,7 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
     }
     for (const sp of spines) shift(sp.points);
   }
+  hooks.onFrame?.(frame, dx, dy);
   stage('build');
 
   // 9–10. Materials + texture

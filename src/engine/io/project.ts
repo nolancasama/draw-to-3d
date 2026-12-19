@@ -68,6 +68,7 @@ export function toEngineData(result: ConversionResult): EngineDataFile {
       positions: Array.from(p.positions), normals: Array.from(p.normals), uvs: Array.from(p.uvs), indices: Array.from(p.indices),
       groups: p.groups, validation: p.validation, properties: p.properties,
       ...(p.anatomyId ? { anatomyId: p.anatomyId } : {}),
+      ...(p.skin ? { skin: { joints: Array.from(p.skin.joints), weights: Array.from(p.skin.weights) } } : {}),
     })),
     materials: result.materials,
     properties: result.properties,

@@ -22,24 +22,27 @@ describe('anatomical build', () => {
       expect(r.reconstruction?.animationReadiness).toBe('rig');
       expect(r.reconstruction?.capabilities.articulated).toBe(true);
       const a = r.anatomy!;
-      expect(r.parts.length).toBe(a.parts.length);
+      // One continuous skinned body, plus one mesh per inferred (hidden) leg.
+      const bodies = r.parts.filter((p) => p.skin);
+      expect(bodies.length).toBe(1);
+      expect(r.parts.length).toBe(1 + a.parts.filter((p) => p.source === 'inferred').length);
       for (const p of r.parts) {
         expect(p.validation.closed && p.validation.manifold && p.validation.outwardOriented, p.anatomyId).toBe(true);
         expect(p.properties.volume.available).toBe(true);
       }
       // The lab's worker transfers every array; a buffer shared between parts makes postMessage throw.
-      const bufs = r.parts.flatMap((p) => [p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer]);
+      const bufs = r.parts.flatMap((p) => [p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer, ...(p.skin ? [p.skin.joints.buffer, p.skin.weights.buffer] : [])]);
       expect(new Set(bufs).size).toBe(bufs.length);
-      // A child is grown only a little into its parent: it must never take in the parent itself
-      // (that bug gave a head containing the torso and ears wrapped round the head).
-      const box = (p: (typeof r.parts)[number]) => { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < p.positions.length; i += 3) { b[0] = Math.min(b[0], p.positions[i]); b[1] = Math.min(b[1], p.positions[i + 1]); b[2] = Math.max(b[2], p.positions[i]); b[3] = Math.max(b[3], p.positions[i + 1]); } return b; };
-      const byId = new Map(r.parts.map((p) => [p.anatomyId, box(p)]));
-      for (const ap of a.parts) {
-        if (!ap.parent) continue;
-        const c = byId.get(ap.id)!, q = byId.get(ap.parent)!;
-        const ov = Math.max(0, Math.min(c[2], q[2]) - Math.max(c[0], q[0])) * Math.max(0, Math.min(c[3], q[3]) - Math.max(c[1], q[1]));
-        expect(ov / ((q[2] - q[0]) * (q[3] - q[1])), `${ap.id} covers its parent`).toBeLessThan(0.6);
+      // Skin: 4 influences per vertex summing to 1, valid joints, and every drawn part owns some vertices.
+      const skin = bodies[0].skin!, nV = bodies[0].positions.length / 3;
+      expect(skin.joints.length).toBe(nV * 4);
+      const owns = new Set<number>();
+      for (let v = 0; v < nV; v++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) { s += skin.weights[v * 4 + k]; expect(skin.joints[v * 4 + k]).toBeLessThan(a.parts.length); if (skin.weights[v * 4 + k] > 0.5) owns.add(skin.joints[v * 4 + k]); }
+        expect(s).toBeCloseTo(1, 4);
       }
+      a.parts.forEach((p, i) => { if (p.source === 'drawn') expect(owns.has(i), `${p.id} owns vertices`).toBe(true); });
       const ids = new Set(a.parts.map((p) => p.id));
       expect(a.parts.filter((p) => p.parent === null).length).toBe(1);
       const b = r.properties!.bounds;
@@ -78,14 +81,53 @@ describe('anatomical build', () => {
     expect(off.parts.some((p) => p.source === 'inferred')).toBe(false);
   }, 120_000);
 
-  test('the head/body line is removed from the texture; the drawing elsewhere is kept', () => {
-    const g = item('anatomy-outline-dog');
-    const plain = reconstruct({ drawing: g.document, settings: settingsFor(g), category: g.category, anatomy: 'off' });
-    const r = run('anatomy-outline-dog');
-    let changed = 0;
-    for (let i = 0; i < r.texture!.data.length; i++) if (r.texture!.data[i] !== plain.texture!.data[i]) changed++;
-    expect(changed).toBeGreaterThan(0);
-    expect(changed).toBeLessThan(r.texture!.data.length * 0.05);
+  test('the side view is the drawing: the body has the single-body silhouette', () => {
+    for (const id of ['anatomy-outline-dog', 'anatomy-filled-cat', 'anatomy-decorated-dog']) {
+      const plain = run(id, { anatomy: 'off' }), r = run(id);
+      const body = r.parts.find((p) => p.skin)!, ref = plain.parts[0];
+      const ext = (p: typeof body) => { let x0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.positions.length; i += 3) { x0 = Math.min(x0, p.positions[i]); x1 = Math.max(x1, p.positions[i]); y1 = Math.max(y1, p.positions[i + 1]); } return [x0, x1, y1]; };
+      const [a0, a1, ay] = ext(body), [b0, b1, by] = ext(ref);
+      const tol = 0.01 * (b1 - b0);
+      expect(Math.abs(a0 - b0), id).toBeLessThan(tol);
+      expect(Math.abs(a1 - b1), id).toBeLessThan(tol);
+      expect(Math.abs(ay - by), id).toBeLessThan(tol);
+    }
+  }, 120_000);
+
+  test('legs keep their drawn thickness down to the foot (no pinched ends)', () => {
+    for (const id of ['anatomy-outline-dog', 'anatomy-filled-cat']) {
+      const r = run(id), a = r.anatomy!, body = r.parts.find((p) => p.skin)!, skin = body.skin!;
+      a.parts.forEach((leg, j) => {
+        if (leg.role !== 'leg' || leg.source !== 'drawn') return;
+        const verts: number[] = [];
+        for (let v = 0; v < body.positions.length / 3; v++) if (skin.joints[v * 4] === j && skin.weights[v * 4] > 0.95) verts.push(v);
+        let y0 = Infinity, y1 = -Infinity;
+        for (const v of verts) { y0 = Math.min(y0, body.positions[3 * v + 1]); y1 = Math.max(y1, body.positions[3 * v + 1]); }
+        // Front-to-back depth in a horizontal slice of the leg.
+        const depth = (lo: number, hi: number) => { let z0 = Infinity, z1 = -Infinity; for (const v of verts) { const y = (body.positions[3 * v + 1] - y0) / (y1 - y0); if (y >= lo && y <= hi) { z0 = Math.min(z0, body.positions[3 * v + 2]); z1 = Math.max(z1, body.positions[3 * v + 2]); } } return z1 - z0; };
+        expect(depth(0.05, 0.25) / depth(0.4, 0.6), `${id} ${leg.id}`).toBeGreaterThan(0.75);
+      });
+    }
+  }, 120_000);
+
+  test('outline and join lines leave the texture; eyes and markings stay', () => {
+    // anatomy-decorated-dog: black outlines on coloured parts, an eye at (478, 212), a red spot at (345, 275).
+    const r = run('anatomy-decorated-dog'), t = r.texture!;
+    const px = (x: number, y: number) => { const p = 4 * (y * t.width + x); return [t.data[p], t.data[p + 1], t.data[p + 2]]; };
+    const dark = (c: number[]) => c[0] + c[1] + c[2] < 240;
+    expect(dark(px(478, 212)), 'eye').toBe(true);
+    const spot = px(345, 275);
+    expect(spot[0] > 150 && spot[1] < 110, 'red spot').toBe(true);
+    // The line the child drew across the top of a leg, where it joins the body.
+    expect(dark(px(230, 365)), 'leg join line').toBe(false);
+    // No black outline left anywhere on the silhouette band: count dark pixels outside the marks.
+    const plain = run('anatomy-decorated-dog', { anatomy: 'off' }).texture!;
+    let before = 0, after = 0;
+    for (let i = 0; i < t.data.length; i += 4) {
+      if (plain.data[i] + plain.data[i + 1] + plain.data[i + 2] < 120) before++;
+      if (t.data[i] + t.data[i + 1] + t.data[i + 2] < 120) after++;
+    }
+    expect(after).toBeLessThan(before * 0.25);
   }, 60_000);
 
   test("anatomy 'off' and non-animal categories keep the single-body result", () => {

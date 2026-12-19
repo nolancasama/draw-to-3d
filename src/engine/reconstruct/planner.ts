@@ -2,8 +2,11 @@
 // Recognition (optional) -> category -> family -> ordered method chain -> first method that works.
 // Every fallback is recorded with its reason; a fallback never claims a capability it lacks.
 import { analyzeAnatomyDetailed, prepareAnatomyInput } from '../anatomy/analyze';
-import { buildAnatomy, eraseBoundaryInk } from '../anatomy/build';
+import { buildAnatomy, eraseBoundaryInk, eraseOutlineInk, regionBackUV } from '../anatomy/build';
+import { measureOutlineInk } from '../methods/shared';
 import { ANATOMY_FAMILIES_IMPLEMENTED, ANATOMY_MIN_CONFIDENCE } from '../anatomy/layout';
+import { thicknessField } from '../anatomy/thickness';
+import type { WorldFrame } from '../methods/types';
 import { convert } from '../convert';
 import { computeProperties } from '../mesh/properties';
 import { defaultMethodSettings } from '../settings';
@@ -57,34 +60,52 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
   if (layout.confidence < ANATOMY_MIN_CONFIDENCE) {
     return { status: 'fallback', reason: `The body parts could not be told apart reliably (${Math.round(layout.confidence * 100)}%): ${layout.notes[0] ?? 'unclear structure'}` };
   }
+  // One continuous body: the drawn outline inflated with per-part depth (thickness.ts). Always with
+  // the drawing texture, so unseen backs take a representative colour rather than a mirrored face.
+  const field = thicknessField(layout, used.metersPerPixel);
+  const backUVAt = regionBackUV(field, layout.debug.labels, r.texture);
+  let placed: { frame: WorldFrame; dx: number; dy: number } | null = null;
+  const r2 = convert({ drawing: req.drawing, assets: req.assets, settings: used }, true,
+    { heightAt: field.heightAt, backUVAt, onFrame: (frame, dx, dy) => { placed = { frame, dx, dy }; } });
+  const at = placed as { frame: WorldFrame; dx: number; dy: number } | null;
+  if (!r2.ok || !r2.texture || !r2.parts.length || !at) return { status: 'fallback', reason: 'The body could not be rebuilt with per-part depth.' };
+  const texture = r2.texture;
   const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
-  const texture = { ...r.texture, data: r.texture.data.slice() };
+  const rootLayout = layout.parts.find((p) => p.parent === null) ?? layout.parts[0];
+  const ink = measureOutlineInk(texture, paper, [rootLayout.rings[0]]);
   eraseBoundaryInk(texture, layout.boundaryInk);
-  const b = buildAnatomy(layout, used, { inferHiddenLegs: req.inferHiddenLegs !== false, texture, paper, docWidth: texture.width, docHeight: texture.height });
+  eraseOutlineInk(texture, field, ink, layout.debug.labels, layout.debug.decorations, backUVAt);
+  // The main piece is the animal; separate small marks stay as they are and move with the torso.
+  const main = r2.parts.reduce((a, p) => (p.indices.length > a.indices.length ? p : a), r2.parts[0]);
+  const b = buildAnatomy(layout, used, { inferHiddenLegs: req.inferHiddenLegs !== false, body: main, frame: at.frame, dx: at.dx, dy: at.dy, field, texture });
   if (typeof b === 'string') return { status: 'fallback', reason: b };
-  if (b.triangles > used.limits.maxTriangles) return { status: 'fallback', reason: `The parts would need ${b.triangles} triangles, above the ${used.limits.maxTriangles} limit.` };
-  // Totals over all parts. Parts overlap a little at the joints, which the total volume counts twice.
+  const extras = r2.parts.filter((p) => p !== main).map((p) => ({ ...p, anatomyId: b.anatomy.parts[0].id }));
+  const all = [...b.parts, ...extras];
   let total = 0, totalIdx = 0;
-  for (const p of b.parts) { total += p.positions.length; totalIdx += p.indices.length; }
+  for (const p of all) { total += p.positions.length; totalIdx += p.indices.length; }
+  if (totalIdx / 3 > used.limits.maxTriangles) return { status: 'fallback', reason: `The animal would need ${totalIdx / 3} triangles, above the ${used.limits.maxTriangles} limit.` };
   const allPos = new Float32Array(total), allIdx = new Uint32Array(totalIdx);
   let po = 0, io = 0;
-  for (const p of b.parts) {
+  for (const p of all) {
     allPos.set(p.positions, po);
     for (let i = 0; i < p.indices.length; i++) allIdx[io + i] = p.indices[i] + po / 3;
     po += p.positions.length; io += p.indices.length;
   }
-  const solid = b.parts.every((p) => p.validation.closed && p.validation.manifold && p.validation.outwardOriented);
-  r.parts = b.parts;
+  const solid = all.every((p) => p.validation.closed && p.validation.manifold && p.validation.outwardOriented);
+  r.parts = all;
   r.texture = texture;
-  r.collision = b.collision;
+  r.materials = r2.materials;
+  r.collision = [...b.collision, ...extras.map((p) => ({ kind: 'triangle-mesh' as const, partId: p.id, convex: false }))];
   delete r.spines;
   r.properties = computeProperties(allPos, allIdx, used.material.densityKgPerM3, solid,
     'At least one part is not a closed solid, so totals for the whole animal are not available.');
   r.anatomy = b.anatomy;
   r.diagnostics.stats.vertices = total / 3;
   r.diagnostics.stats.triangles = totalIdx / 3;
+  const drawn = b.anatomy.parts.filter((p) => p.source === 'drawn').map((p) => p.id);
+  const hidden = b.anatomy.parts.filter((p) => p.source === 'inferred').length;
   r.diagnostics.messages.push(...b.notes, { severity: 'info', code: 'ANATOMY_BUILT',
-    message: `Built as ${b.parts.length} body parts (${b.anatomy.parts.map((p) => p.id).join(', ')}). Total volume counts the small overlaps at the joints.` });
+    message: `Built as one body with ${drawn.length} jointed parts (${drawn.join(', ')})${hidden ? `, plus ${hidden} hidden ${hidden === 1 ? 'leg' : 'legs'} behind it` : ''}.${hidden ? ' Total volume counts where the hidden legs overlap the body.' : ''}` });
   if (req.debug && r.diagnostics.stages) r.diagnostics.stages.anatomy = layout.debug;
   return { status: 'built', inferred: b.anatomy.inferred };
 }
