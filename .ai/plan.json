@@ -1,16 +1,11 @@
 {
-  "id": "draw-to-3d-phase1",
-  "task": "Phase 1 of the draw-to-3d engine: deterministic rasterizer, raster-to-contour pipeline, flat extrusion, validation, mass properties, IO, worker client, plus the laboratory UI with Three.js viewport and debug panel",
+  "id": "anatomy-reconstruction",
+  "task": "Quadruped anatomical multipart reconstruction for the Draw-to-3D engine, with lab debug views",
   "slices": [
-    { "id": "contract", "task": "Plan review, architecture, frozen types.ts contract, design decisions", "keep": true },
-    { "id": "engine", "task": "Implement src/engine (raster, pipeline, extrude method, mesh validation/properties, io, gallery, worker client) with vitest unit tests against the frozen contract",
-      "dependsOn": ["contract"], "volume": 12, "bounded": true, "exploration": "local",
-      "startingPoints": ["src/engine/types.ts", "docs/ARCHITECTURE.md", "DESIGN_DECISIONS.md"],
-      "validation": ["npm run typecheck", "npm test"] },
-    { "id": "lab", "task": "Implement src/adapters/three and src/lab (drawing editor on engine rasterizer, 3D viewport, settings panel, debug panel, exports) with Playwright functional specs",
-      "dependsOn": ["engine"], "volume": 10, "bounded": true, "exploration": "local",
-      "startingPoints": ["src/engine/index.ts", "docs/ARCHITECTURE.md", "AGENTS.md"],
-      "validation": ["npm run typecheck", "npm run build", "npm run e2e"] },
-    { "id": "acceptance", "task": "Visual acceptance of the eight Phase 1 demonstrations, performance report", "dependsOn": ["lab"], "keep": true }
+    { "id": "contract", "task": "Plan review, v3 contract, analysis/build seam, design decisions", "keep": true },
+    { "id": "anatomy-analyze", "task": "2D quadruped segmentation, labelling and view detection -> AnatomyLayout, with gallery fixtures and unit tests", "dependsOn": ["contract"], "volume": 1, "bounded": true, "exploration": "local", "startingPoints": ["src/engine/anatomy/layout.ts", "src/engine/convert.ts"], "validation": ["npm run test:engine"] },
+    { "id": "anatomy-build", "task": "AnatomyLayout -> per-part meshes, overlap joins, rig data, boundary-ink texture removal, planner and IO wiring", "dependsOn": ["anatomy-analyze"], "volume": 1, "bounded": true, "exploration": "local", "startingPoints": ["src/engine/reconstruct/planner.ts", "src/engine/methods/heightfield.ts", "src/engine/methods/tube.ts"], "validation": ["npm run test:engine"] },
+    { "id": "anatomy-lab", "task": "Lab debug views: segmentation overlay, joints, exploded view, anatomy diagnostics panel, e2e spec", "dependsOn": ["anatomy-build"], "volume": 1, "bounded": true, "exploration": "local", "startingPoints": ["src/lab/viewport.ts", "src/lab/infoPanels.ts", "src/main.ts"], "validation": ["npm run typecheck"] },
+    { "id": "visual-acceptance", "task": "Judge rendered animals from multiple angles; deploy", "dependsOn": ["anatomy-lab"], "keep": true }
   ]
 }

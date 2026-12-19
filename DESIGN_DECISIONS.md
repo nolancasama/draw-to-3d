@@ -307,3 +307,94 @@ accepted with changes. Not integrated into Magic Stationery.
   `MeshPart.anatomyId`, `DebugStages.anatomy`, `articulated: boolean`,
   `animationReadiness: 'rig'` and `ReconstructionInfo.anatomy`. The seam between
   2D analysis and 3D building is `src/engine/anatomy/layout.ts`.
+
+**2D analyzer implementation choices (this slice).**
+- `prepareAnatomyInput()` replays rasterization, integer downsampling, closing
+  and speck removal using the existing pipeline helpers. It retains the mask
+  before either hole fill, then fills enclosures on an independent analysis
+  copy. It supplies an alpha-weighted analysis-resolution image and paper
+  colour. It does not alter `convert()` or its settings/output.
+- Ink enclosures must have at least max(6, 0.1% of silhouette area) pixels and
+  exterior exposure of max(4, 0.22 times the square root of their area). Internal
+  spots and overlap lenses do not become parts. A lens is absorbed into its
+  smallest adjacent exposed region, normally the head, so the cut follows
+  existing ink rather than the middle of the lens.
+- Filled silhouettes use distance-field opening at 36% of maximum radius;
+  46%, 56% and 64% are tried for a second substantial lobe. Surviving lobes
+  must peak at least 1.2 times above the erosion radius. Residual branches
+  must extend at least max(2 pixels, 45% of that radius) past the opening and
+  have area at least max(6 pixels, 3.5% of maximum squared radius). These are
+  conservative geometric cues, not fitted animal shapes.
+- Torso selection weights area by the number of smaller downward attachments,
+  permitting a head larger than the torso. Head/leg/ear/muzzle/tail labels use
+  contact, relative position and proportions; unrecognised regions are retained
+  in an adjacent recognised region. Centred heads require symmetric legs for a
+  front view. (Superseded below: separate pieces no longer return null.)
+- Cuts are exact shared raster edges, with the pivot halfway along the longest
+  connected cut. Leg/tail centre lines are traced geodesically through the
+  part's own region from the pivot (`geometry.ts`), with the tube helper's
+  smoothing and arc-length sampling; widths are drawn diameters. Rings use
+  marching squares without fitting or resizing. Debug area is in document
+  pixels squared; `boundaryInkPx` counts analysis pixels.
+- Colour cannot seed or split a region. It is used after segmentation to list
+  interior decorations and to identify existing exterior-outline-coloured ink along geometric cuts
+  in opaque filled drawings. Boundary ink is limited to the measured outline
+  width around a cut. Fully enclosed small marks never supply cuts.
+- Full template matches start at confidence 0.88 for ink regions or 0.70 for
+  constrictions, reduced by absorbed area. Incomplete matches are capped at
+  0.45; an undivided blob is a partial `body` at 0.20. These heuristic scores
+  are not calibrated probabilities. Exact fixture counts, real-drawing outcomes
+  and the timing target still require runtime validation.
+
+**Tuned on real drawings (Claude, after the first pass).** The first pass built
+1 of 24 real whole-animal drawings. Codex's sandbox cannot start vitest
+(esbuild), so it never saw runtime results. Two tools were added: an
+esbuild-free probe, `npm run anatomy:probe` (tsc to CommonJS, then plain
+Node), and 43 held-out Quick, Draw! dogs, cats and horses in
+`tests/fixtures/quickdraw-animals.json`. Claude labelled the held-out drawings
+by eye as body (24), face (17) or fragment (2). Real whole animals are almost
+always one continuous outline, often left open. That drove these rules:
+- **Open outlines.** Before analysis, open stroke ends are extended to the ink
+  they head toward (`bridge.ts`):
+  - reach is up to 12% of the long side;
+  - a bridge may turn at most 60° from the stroke's end direction, so a free
+    leg end is never tied to the next leg;
+  - this applies to the analysis copy only.
+
+  If the outline still encloses less than 2× its ink area, gap closing is
+  retried at 1.5%, 2.5% and 3.5% of the long side.
+  - Rejected: one large closing radius. It merges neighbouring legs.
+- **Main piece.** The largest piece must hold at least 80% of the ink. Smaller
+  separate pieces (eye dots, whiskers, a mane scribble) are surface marks.
+  Otherwise the result is "several separate pieces".
+- **Enclosures need constrictions too.** Ink-enclosed regions are used only
+  when at least two of them are larger than 4% of the area. Each region is then
+  split again at its own constrictions, so legs drawn as part of the body
+  outline become parts.
+- **Width-profile neck** (`neck.ts`). This runs when no head is found on a
+  torso wider than tall. A narrowing of at most 0.85× the body's middle
+  thickness, followed by a mass of 6–45% of the torso that bulges by at least
+  1.15× or rises above the back, is a head. Head pixels stay above the belly
+  line, and the torso is split again afterwards, so a front leg under the neck
+  stays a leg.
+- **Legs and tails.**
+  - A region reaching well below the torso's bottom is a leg wherever its
+    centroid is (a hind leg with its thigh).
+  - A stubby leg hanging below the torso may be twice as wide as tall.
+  - Nothing hanging below the belly is a tail.
+- **Failures are reasons, not nulls.** `analyzeAnatomyDetailed` returns why
+  it gave up, and a part whose centre line fails gets a straight one instead
+  of discarding the animal.
+
+**Result (NolanPC, i7-6700K, warmed medians).**
+- Bodies: 13/24 build.
+- Faces: 0/17 get legs.
+- Synthetic fixtures: 8/8.
+- Every miss falls back to organic inflation with a stated reason.
+- `tests/unit/anatomy-heldout.test.ts` enforces a floor of 13 bodies and zero
+  faces with legs.
+- Analysis takes about 33 ms median and 58 ms at most, above the 25 ms hoped
+  for. The heaviest stage is repeated constriction splitting, which is the
+  first thing to optimise if N100 measurements need it.
+- The remaining misses are mostly outlines still open after bridging, legs
+  drawn merged together, or very sketchy horses. They fall back honestly.

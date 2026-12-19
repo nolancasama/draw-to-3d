@@ -122,6 +122,11 @@ function noisyScan(): RasterImage {
   return { width: W, height: H, data };
 }
 
+/** A Quick, Draw! simplified drawing (strokes of [xs, ys] in 0..255) as a gallery-style document. */
+export function quickdrawDocument(strokes: [number[], number[]][]): DrawingDocument {
+  return doc(strokes.map(([xs, ys]) => stroke(xs.map((x, i) => P(60 + x * 1.88, 60 + ys[i] * 1.88)), 8)));
+}
+
 export function buildGallery(): GalleryItem[] {
   seq = 0;
   const items: GalleryItem[] = [];
@@ -370,14 +375,110 @@ function addReconstruction(add: (it: GalleryItem) => void): void {
     [stroke(wobble(Array.from({ length: 20 }, (_, i) => P(150 + i * 16, 300 + 40 * Math.sin(i / 2.5))), 4, 51), 40, PINK)],
     { ok: true, closed: true, method: 'tube' });
 
+  addAnatomyGallery(add);
+
   // Real drawings by Quick, Draw! players (held-out data, Google, CC BY 4.0): rough, often open outlines.
   const qd = quickdraw as unknown as Record<string, [number[], number[]][][]>;
   const catOf: Record<string, string> = { 'soccer ball': 'soccer-ball', 'light bulb': 'light-bulb' };
   for (const [label, drawings] of Object.entries(qd)) {
     drawings.forEach((d, n) => {
-      const ops = d.map(([xs, ys]) => stroke(xs.map((x, i) => P(60 + x * 1.88, 60 + ys[i] * 1.88)), 8));
       add({ id: `qd-${label.replace(/ /g, '-')}-${n + 1}`, name: `Quick, Draw! ${label} #${n + 1}`, description: `A real player's ${label} from the Quick, Draw! dataset.`,
-        preset: 'assisted', group: 'quickdraw', category: catOf[label] ?? label, document: doc(ops), expect: { ok: true } });
+        preset: 'assisted', group: 'quickdraw', category: catOf[label] ?? label, document: quickdrawDocument(d), expect: { ok: true } });
     });
   }
+}
+
+/** Anatomical evidence is in the drawing itself: no category-specific geometry metadata. */
+function addAnatomyGallery(add: (it: GalleryItem) => void): void {
+  const outlineWidth = 7;
+  const torso = [P(170, 280), P(190, 245), P(240, 225), P(330, 225), P(385, 235),
+    P(420, 250), P(420, 290), P(400, 335), P(375, 365), P(210, 365), P(180, 335), P(170, 305)];
+  const head = [P(420, 250), P(425, 205), P(450, 180), P(490, 180), P(520, 205),
+    P(530, 235), P(520, 260), P(480, 285), P(445, 290), P(420, 290)];
+  const frontLeg = [P(345, 365), P(375, 365), P(375, 455), P(345, 455)];
+  const backLeg = [P(210, 365), P(240, 365), P(240, 455), P(210, 455)];
+  const tail = [P(170, 280), P(135, 255), P(115, 220), P(100, 205), P(92, 218),
+    P(110, 265), P(140, 295), P(170, 305)];
+  const ear = [P(450, 180), P(440, 135), P(475, 153), P(490, 180)];
+  const muzzle = [P(520, 205), P(555, 215), P(558, 235), P(530, 235)];
+  const sideRegions = [torso, head, frontLeg, backLeg, tail, ear, muzzle];
+  const outlined = (regions: Point[][]) => regions.map((points) => polygon(points, null, BLACK, outlineWidth));
+  const register = (fixtureId: string, name: string, description: string, category: 'dog' | 'cat',
+    ops: Omit<DrawOp, 'id'>[], closeGaps = false) => add({
+    id: fixtureId, name, description, category, group: 'reconstruction', preset: 'assisted',
+    document: doc(ops), expect: { ok: true },
+    configure: (s) => ({ ...s, repairs: { ...s.repairs, fillEnclosedRegions: true,
+      ...(closeGaps ? { closeGapsRadius: 3 } : {}) } }),
+  });
+
+  register('anatomy-outline-dog', 'Anatomy: outlined dog',
+    'Right-facing dog with adjoining outlined torso, head, two legs, tail, ear and muzzle.', 'dog', outlined(sideRegions));
+
+  // One continuous filled silhouette. Narrow bridges, rather than painted lines,
+  // distinguish the head, two ears, two legs and tail from its central body.
+  register('anatomy-filled-cat', 'Anatomy: filled cat',
+    'Continuous left-facing silhouette: geometric necks, two ears, two legs and a raised tail.', 'cat', [
+      ellipse(300, 300, 130, 75, GREY),
+      polygon([P(200, 265), P(165, 235), P(160, 215), P(185, 205), P(225, 265)], GREY),
+      ellipse(145, 210, 57, 52, GREY),
+      polygon([P(104, 176), P(107, 125), P(134, 161)], GREY),
+      polygon([P(157, 160), P(190, 133), P(187, 179)], GREY),
+      stroke([P(220, 350), P(218, 400), P(210, 455)], 27, GREY),
+      stroke([P(365, 350), P(372, 400), P(377, 455)], 27, GREY),
+      stroke([P(420, 300), P(465, 285), P(485, 250), P(480, 190)], 19, GREY),
+    ]);
+
+  register('anatomy-overlap-dog', 'Anatomy: overlapping head',
+    'Right-facing dog whose outlined head overlaps the body, retaining both drawn outlines.', 'dog', [
+      ...outlined([torso, frontLeg, backLeg, tail]),
+      ellipse(422, 228, 77, 66, null, BLACK, outlineWidth),
+      polygon([P(395, 168), P(385, 130), P(425, 163)], null, BLACK, outlineWidth),
+      ellipse(448, 216, 5, 6, BLACK),
+    ]);
+
+  register('anatomy-front-cat', 'Anatomy: front cat',
+    'Front-facing cat with a centred head, two symmetric front legs and two pointed ears.', 'cat', outlined([
+      [P(265, 270), P(335, 270), P(370, 315), P(380, 380), P(365, 430), P(235, 430), P(220, 380), P(230, 315)],
+      [P(265, 270), P(225, 245), P(210, 210), P(220, 170), P(250, 150), P(350, 150),
+        P(380, 170), P(390, 210), P(375, 245), P(335, 270)],
+      [P(220, 170), P(215, 105), P(250, 150)],
+      [P(350, 150), P(385, 105), P(380, 170)],
+      [P(245, 430), P(275, 430), P(275, 495), P(245, 495)],
+      [P(325, 430), P(355, 430), P(355, 495), P(325, 495)],
+    ]));
+
+  const mirror = (regions: Point[][]) => regions.map((points) => points.map((p) => P(S - p.x, p.y)));
+  register('anatomy-two-leg-dog', 'Anatomy: two visible legs',
+    'Left-facing dog with only its near front and back legs drawn; hidden legs are a side-view inference.', 'dog',
+    outlined(mirror(sideRegions)));
+
+  register('anatomy-decorated-dog', 'Anatomy: stripes and spots',
+    'The outlined dog with multicolour stripes, spots and facial marks entirely inside its regions.', 'dog', [
+      ...sideRegions.map((points, i) => polygon(points, i === 0 ? CREAM : ORANGE, BLACK, outlineWidth)),
+      stroke([P(250, 255), P(245, 280), P(255, 315)], 10, BLUE),
+      stroke([P(295, 250), P(290, 280), P(300, 320)], 10, GREEN),
+      ellipse(345, 275, 12, 9, RED), ellipse(330, 335, 8, 7, BROWN),
+      ellipse(478, 212, 5, 6, BLACK), stroke([P(475, 253), P(493, 255)], 4),
+    ]);
+
+  register('anatomy-oversized-head', 'Anatomy: oversized head',
+    'Right-facing dog with a head larger than its short torso and two deliberately stubby legs.', 'dog', outlined([
+      [P(155, 300), P(180, 275), P(230, 270), P(285, 280), P(315, 300), P(315, 340),
+        P(290, 370), P(180, 370), P(155, 345)],
+      [P(315, 300), P(305, 250), P(320, 200), P(365, 165), P(435, 165), P(485, 200),
+        P(510, 255), P(495, 305), P(450, 340), P(375, 350), P(315, 340)],
+      [P(185, 370), P(210, 370), P(210, 405), P(185, 405)],
+      [P(265, 370), P(290, 370), P(290, 405), P(265, 405)],
+      [P(155, 300), P(115, 275), P(90, 235), P(80, 245), P(105, 295), P(155, 325)],
+      [P(365, 165), P(355, 120), P(395, 165)],
+    ]));
+
+  // A 3 px break between round caps at the top of the torso is within the
+  // assisted close-gaps repair; the remaining closed regions stay unambiguous.
+  const gappyTorso = [P(280, 225), ...torso.slice(3), ...torso.slice(0, 3), P(270, 225)];
+  register('anatomy-messy-gap', 'Anatomy: gappy sketch',
+    'Outlined dog with a small gap in the torso and an uneven head contour, repaired before analysis.', 'dog', [
+      stroke(gappyTorso, outlineWidth), ...outlined([frontLeg, backLeg, tail, ear, muzzle]),
+      polygon(wobble(head, 3, 197), null, BLACK, outlineWidth),
+    ], true);
 }

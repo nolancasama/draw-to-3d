@@ -1,36 +1,48 @@
 {
-  "task": "Implement src/adapters/three and src/lab: laboratory UI (drawing editor on the engine rasterizer, Three.js viewport, settings panel, debug panel, exports) against the committed engine API",
+  "id": "anatomy-analyze-fix1",
+  "sliceOf": "anatomy-reconstruction",
+  "continues": "a213b77d-f293-4828-aa99-8386c9573d8f",
+  "task": "Correct the quadruped anatomy analysis (src/engine/anatomy/) so it works on real children's drawings, not only the synthetic fixtures. Claude ran the tests and a new probe on NolanPC; results below. You can now run the analysis yourself: `npm run anatomy:probe` (tsc -> CommonJS -> plain Node, no esbuild, so it works in your sandbox). Iterate with it.",
   "requirements": [
-    "see docs/ARCHITECTURE.md Three adapter and DESIGN_DECISIONS Phase 1 tool list"
+    "Observed on NolanPC with your code: npm run test:engine 209/212; failures: anatomy-oversized-head and anatomy-messy-gap return null (3 tests). Probe: real held-out Quick, Draw! full-body animals build in 1/24 cases; 17 of 43 held-out drawings return null; analysis takes 50-80 ms for many items (target well under 30 ms; the N100 Chromebook is 2-3x slower).",
+    "New ground truth: tests/fixtures/quickdraw-animals.json holds 43 held-out real drawings (dog, cat, horse) and tests/fixtures/quickdraw-animals-labels.json labels them body / face / fragment by eye. The probe prints `score`: bodyBuilt (a 'body' drawing analysed with confidence >= 0.5, a head and >= 2 legs), bodyMissed, faceWithLegs. Target: bodyBuilt >= 17/24, faceWithLegs empty, all 8 synthetic fixtures non-null with their expected roles and views. Report the final score, and do not edit the label file or tune on a single drawing id.",
+    "Key observation from the drawings: real full-body animals are almost always ONE continuous outline with legs, head and tail drawn as part of it (horses, dog-6, dog-10), often slightly open at the bottom (horse-2, horse-11), sometimes with legs as single lines (dog-9, horse-14), with a mane/zigzag scribble (horse-8, horse-13) or a separate eye dot. After fill-enclosed they are a single silhouette: constrictions (neck, leg gaps between drawn leg outlines, single-line legs) are the main cue for real drawings, not ink-enclosed regions. Make that path robust.",
+    "Remove the whole-drawing give-ups: (a) analyze.ts:31 requires exactly one component; instead analyse the main component (>= 80% of foreground area, as the single-object methods do) and treat small separate components as decorations (eye dots, whiskers, scribbles). (b) analyze.ts:72 returns null when one leg/tail centre line fails; instead drop that part into its parent (status 'partial', a note). (c) analyze.ts:16 swallows exceptions as null: keep never-throw, but return a reason. Add `analyzeAnatomyDetailed(input): { layout: AnatomyLayout | null; reason: string | null }` (analyzeAnatomy stays as a thin wrapper) so the planner can report WHY it fell back and the probe can print it; add the reason to the probe output.",
+    "Face-only drawings (most Quick, Draw! cats, half the dogs): one big round region with ears and no body/legs. They must not be given legs or a torso they do not have. Return null with reason 'Only a head was drawn' (or a low-confidence layout) so the planner falls back to organic inflation.",
+    "Single-line legs/tails (a stroke not enclosing area) must still become legs/tails: their centre line is the stroke, their width is the stroke width; record a note so the build slice can give them a minimum radius.",
+    "boundaryInk must contain only DRAWN ink that separated parts. Constriction cuts on a filled silhouette with no internal line must add ~0 px (anatomy-filled-cat currently reports 2147 px).",
+    "Per-part confidence must differ by evidence (currently every part copies the overall value).",
+    "Performance: analysis median <= 25 ms and max <= 40 ms on NolanPC over all probe items (report the probe's summary). Reuse buffers, avoid repeated full-grid passes per candidate region.",
+    "Update tests/unit/anatomy.test.ts: fix the two failing synthetic fixtures (fix the analysis, not the expectations, unless an expectation is wrong; say which), and add a test over the held-out fixtures that asserts bodyBuilt >= 17/24 and no face gets legs, so a regression is caught. Keep determinism tests.",
+    "Append any new thresholds and rules (main-component rule, face-only rule, single-line legs) to the 2026-12-19 entry in DESIGN_DECISIONS.md, with the final probe score and timings and the machine name."
   ],
   "constraints": [
-    "Do NOT modify src/engine/types.ts. If the contract is genuinely insufficient, stop and report exactly what is missing instead of changing it.",
-    "Do not create any UI, src/lab, src/adapters, index.html, or Playwright specs. Those are a separate order.",
-    "No placeholder implementations for bevel/inflate/lathe/multi-view; the registry contains only extrude.",
-    "Faithful mode must not change geometry except disclosed numerical repairs.",
-    "Edit source with structured edit tools; on the first shell quoting/escaping failure switch to file-edit tools.",
-    "On Windows run vitest from PowerShell, not Git Bash.",
-    "Do not commit; leave changes in the working tree."
+    "Do not modify src/engine/types.ts or src/engine/anatomy/layout.ts (frozen). Adding analyzeAnatomyDetailed in analyze.ts is fine.",
+    "Do not touch src/engine/reconstruct/, src/engine/methods/, src/lab/, src/adapters/.",
+    "Do not edit tests/fixtures/quickdraw-animals*.json or tools/anatomy-probe.ts except to print the new reason field.",
+    "No new dependencies, no ML. src/engine/** imports no DOM/three/rapier.",
+    "Validation in your sandbox: npm run typecheck and npm run anatomy:probe. vitest cannot start there (esbuild); Claude runs npm run test:engine afterwards, so make sure the unit tests you write match what the probe shows.",
+    "Edit source with structured edit tools; if a shell edit fails once on quoting/escaping, stop using shell edits for that change."
   ],
   "startingPoints": [
-    "src/engine/index.ts",
-    "src/engine/worker/client.ts",
-    "docs/ARCHITECTURE.md"
+    "src/engine/anatomy/analyze.ts",
+    "src/engine/anatomy/constrictions.ts",
+    "src/engine/anatomy/regions.ts",
+    "src/engine/anatomy/template-quadruped.ts",
+    "tests/unit/anatomy.test.ts",
+    "tools/anatomy-probe.ts",
+    "tests/fixtures/quickdraw-animals-labels.json"
   ],
-  "validation": [
-    "npm run typecheck",
-    "npm run build",
-    "npm run e2e"
-  ],
-  "category": "ui-3d",
-  "complexity": "medium",
+  "validation": ["npm run typecheck", "npm run anatomy:probe"],
+  "category": "algorithm",
+  "complexity": "hard",
+  "complexityReason": "Making segmentation hold up on real messy children's outlines (continuous silhouettes, open bottoms, single-line legs, face-only drawings) needs new heuristics found by experiment against labelled data, while keeping synthetic cases and speed.",
   "bounded": true,
-  "exploration": "local",
+  "exploration": "none",
   "risk": "medium",
-  "expectedCost": "large",
-  "executionStyle": "standard",
-  "behavioralAcceptance": {
-    "owner": "controller",
-    "description": "Controller reviews gallery results and bench output; visual judgment happens after the lab order."
-  }
+  "expectedCost": "medium",
+  "designAmbiguity": "some",
+  "composition": "atomic",
+  "compositionReason": "One tightly coupled tuning loop over the same four analysis files and their test.",
+  "executionStyle": "deep-reasoning"
 }

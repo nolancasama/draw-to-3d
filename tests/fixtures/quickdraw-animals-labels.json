@@ -1,0 +1,9 @@
+{
+  "_about": "Ground truth for tests/fixtures/quickdraw-animals.json, labelled by eye (Claude, 2026-12-19). body = a whole animal with legs, should build; face = head/face only, must fall back with no invented legs; fragment = head and body drawn apart, either outcome acceptable.",
+  "body": ["qdh-dog-3", "qdh-dog-6", "qdh-dog-8", "qdh-dog-9", "qdh-dog-10", "qdh-dog-11", "qdh-dog-14", "qdh-cat-11", "qdh-cat-12",
+    "qdh-horse-1", "qdh-horse-2", "qdh-horse-3", "qdh-horse-4", "qdh-horse-5", "qdh-horse-6", "qdh-horse-7", "qdh-horse-8",
+    "qdh-horse-9", "qdh-horse-10", "qdh-horse-11", "qdh-horse-12", "qdh-horse-13", "qdh-horse-14", "qdh-horse-15"],
+  "face": ["qdh-dog-1", "qdh-dog-2", "qdh-dog-4", "qdh-dog-5", "qdh-dog-12", "qdh-dog-13", "qdh-dog-15",
+    "qdh-cat-1", "qdh-cat-2", "qdh-cat-3", "qdh-cat-4", "qdh-cat-5", "qdh-cat-6", "qdh-cat-7", "qdh-cat-9", "qdh-cat-10", "qdh-cat-13"],
+  "fragment": ["qdh-dog-7", "qdh-cat-8"]
+}
