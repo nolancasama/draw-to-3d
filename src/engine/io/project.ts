@@ -67,6 +67,7 @@ export function toEngineData(result: ConversionResult): EngineDataFile {
       id: p.id, componentIndex: p.componentIndex,
       positions: Array.from(p.positions), normals: Array.from(p.normals), uvs: Array.from(p.uvs), indices: Array.from(p.indices),
       groups: p.groups, validation: p.validation, properties: p.properties,
+      ...(p.anatomyId ? { anatomyId: p.anatomyId } : {}),
     })),
     materials: result.materials,
     properties: result.properties,
@@ -77,6 +78,7 @@ export function toEngineData(result: ConversionResult): EngineDataFile {
       : result.parts.map((p) => ({ partId: p.id, kind: 'triangle-mesh' as const, convex: isConvexPart(p.positions, p.indices) })),
     ...(result.spines ? { spines: result.spines } : {}),
     ...(result.reconstruction ? { reconstruction: result.reconstruction } : {}),
+    ...(result.anatomy ? { anatomy: result.anatomy } : {}),
     diagnostics,
   };
 }

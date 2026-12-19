@@ -565,6 +565,7 @@ export interface EngineDataFile {
     id: string; componentIndex: number;
     positions: number[]; normals: number[]; uvs: number[]; indices: number[];
     groups: MeshPart['groups']; validation: MeshValidation; properties: PhysicalProperties;
+    anatomyId?: string;
   }[];
   materials: MaterialDescription[];
   properties: PhysicalProperties | null;

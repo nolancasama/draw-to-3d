@@ -1,13 +1,14 @@
 // Category registry: recognised object category -> reconstruction family + parameters.
 // Plain, versioned data. Games may add categories or override these with registerCategory().
 // No gameplay behaviour lives here.
-import type { ConversionMethod } from '../types';
+import type { AnatomyFamily, ConversionMethod } from '../types';
 
-export const REGISTRY_VERSION = 1;
+/** 2 (2026-12-19): anatomy uses the contract's AnatomyFamily names. */
+export const REGISTRY_VERSION = 2;
 
 export type FamilyId = 'flat' | 'beveled' | 'sphere' | 'ellipsoid' | 'rotational' | 'container' | 'organic' | 'tube';
-/** Anatomy the category will need once anatomical reconstruction exists. Metadata only today. */
-export type AnatomyType = 'quadruped' | 'aquatic' | 'winged' | 'multi-legged' | 'humanoid';
+/** Body plan for anatomical reconstruction (only implemented families build parts; see anatomy/layout.ts). */
+export type AnatomyType = AnatomyFamily;
 
 export interface MethodStep {
   method: ConversionMethod;
@@ -108,20 +109,20 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   c('basket', 'Basket', 'container', { densityKgPerM3: 400, material: 'wicker' }),
   c('bucket', 'Bucket', 'container', { labels: [], densityKgPerM3: 950, material: 'plastic' }),
   // Long and flexible
-  c('snake', 'Snake', 'tube', { densityKgPerM3: 1000, anatomy: undefined }),
+  c('snake', 'Snake', 'tube', { densityKgPerM3: 1000, anatomy: 'serpentine' }),
   c('worm', 'Worm', 'tube', { labels: [], densityKgPerM3: 1000 }),
   c('banana', 'Banana', 'tube', { params: { depthRatio: 0.9 }, densityKgPerM3: 950, material: 'fruit' }),
   c('rainbow', 'Rainbow', 'tube', { params: { depthRatio: 0.5 }, densityKgPerM3: 100 }),
   c('rope', 'Rope', 'tube', { labels: [], densityKgPerM3: 600 }),
   // Organic (animals carry their future anatomy type)
-  c('fish', 'Fish', 'organic', { params: { thickness: 0.55 }, anatomy: 'aquatic', densityKgPerM3: 1050 }),
-  c('shark', 'Shark', 'organic', { params: { thickness: 0.55 }, anatomy: 'aquatic', densityKgPerM3: 1050 }),
-  c('dolphin', 'Dolphin', 'organic', { params: { thickness: 0.6 }, anatomy: 'aquatic', densityKgPerM3: 1030 }),
-  c('whale', 'Whale', 'organic', { params: { thickness: 0.6 }, anatomy: 'aquatic', densityKgPerM3: 1030 }),
+  c('fish', 'Fish', 'organic', { params: { thickness: 0.55 }, anatomy: 'fish', densityKgPerM3: 1050 }),
+  c('shark', 'Shark', 'organic', { params: { thickness: 0.55 }, anatomy: 'fish', densityKgPerM3: 1050 }),
+  c('dolphin', 'Dolphin', 'organic', { params: { thickness: 0.6 }, anatomy: 'fish', densityKgPerM3: 1030 }),
+  c('whale', 'Whale', 'organic', { params: { thickness: 0.6 }, anatomy: 'fish', densityKgPerM3: 1030 }),
   c('dog', 'Dog', 'organic', { params: { thickness: 0.6 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
   c('cat', 'Cat', 'organic', { params: { thickness: 0.6 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
   c('horse', 'Horse', 'organic', { params: { thickness: 0.55 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
-  c('elephant', 'Elephant', 'organic', { params: { thickness: 0.65 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
+  c('elephant', 'Elephant', 'organic', { params: { thickness: 0.65 }, anatomy: 'elephant', densityKgPerM3: 1000 }),
   c('cow', 'Cow', 'organic', { params: { thickness: 0.6 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
   c('pig', 'Pig', 'organic', { params: { thickness: 0.7 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
   c('sheep', 'Sheep', 'organic', { params: { thickness: 0.7 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
@@ -132,13 +133,13 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   c('mouse', 'Mouse', 'organic', { params: { thickness: 0.65 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
   c('giraffe', 'Giraffe', 'organic', { params: { thickness: 0.5 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
   c('zebra', 'Zebra', 'organic', { params: { thickness: 0.55 }, anatomy: 'quadruped', densityKgPerM3: 1000 }),
-  c('bird', 'Bird', 'organic', { params: { thickness: 0.6 }, anatomy: 'winged', densityKgPerM3: 600 }),
-  c('duck', 'Duck', 'organic', { params: { thickness: 0.65 }, anatomy: 'winged', densityKgPerM3: 600 }),
-  c('owl', 'Owl', 'organic', { params: { thickness: 0.7 }, anatomy: 'winged', densityKgPerM3: 600 }),
-  c('butterfly', 'Butterfly', 'organic', { params: { thickness: 0.25 }, anatomy: 'winged', densityKgPerM3: 300 }),
-  c('spider', 'Spider', 'organic', { params: { thickness: 0.6 }, anatomy: 'multi-legged', densityKgPerM3: 1000 }),
-  c('crab', 'Crab', 'organic', { params: { thickness: 0.5 }, anatomy: 'multi-legged', densityKgPerM3: 1000 }),
-  c('octopus', 'Octopus', 'organic', { params: { thickness: 0.6 }, anatomy: 'multi-legged', densityKgPerM3: 1040 }),
+  c('bird', 'Bird', 'organic', { params: { thickness: 0.6 }, anatomy: 'bird', densityKgPerM3: 600 }),
+  c('duck', 'Duck', 'organic', { params: { thickness: 0.65 }, anatomy: 'bird', densityKgPerM3: 600 }),
+  c('owl', 'Owl', 'organic', { params: { thickness: 0.7 }, anatomy: 'bird', densityKgPerM3: 600 }),
+  c('butterfly', 'Butterfly', 'organic', { params: { thickness: 0.25 }, anatomy: 'insect', densityKgPerM3: 300 }),
+  c('spider', 'Spider', 'organic', { params: { thickness: 0.6 }, anatomy: 'insect', densityKgPerM3: 1000 }),
+  c('crab', 'Crab', 'organic', { params: { thickness: 0.5 }, anatomy: 'insect', densityKgPerM3: 1000 }),
+  c('octopus', 'Octopus', 'organic', { params: { thickness: 0.6 }, anatomy: 'insect', densityKgPerM3: 1040 }),
   c('teddy-bear', 'Teddy bear', 'organic', { labels: ['teddy-bear'], params: { thickness: 0.75 }, densityKgPerM3: 150, material: 'plush' }),
   c('cloud', 'Cloud', 'organic', { params: { thickness: 0.7 }, densityKgPerM3: 5 }),
   c('snowman', 'Snowman', 'organic', { params: { thickness: 0.9 }, densityKgPerM3: 400 }),
@@ -148,7 +149,7 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   c('bread', 'Bread', 'organic', { params: { thickness: 0.7 }, densityKgPerM3: 250 }),
   c('donut', 'Donut', 'organic', { params: { thickness: 0.9 }, densityKgPerM3: 400 }),
   c('leaf', 'Leaf', 'organic', { params: { thickness: 0.2 }, densityKgPerM3: 600 }),
-  c('person', 'Person', 'organic', { labels: [], params: { thickness: 0.5 }, anatomy: 'humanoid', densityKgPerM3: 1000 }),
+  c('person', 'Person', 'organic', { labels: [], params: { thickness: 0.5 }, anatomy: 'upright', densityKgPerM3: 1000 }),
   // Manufactured, mostly flat
   c('book', 'Book', 'beveled', { params: { depth: 0.05, bevelSize: 0.006 }, densityKgPerM3: 700, material: 'paper' }),
   c('eraser', 'Eraser', 'beveled', { params: { depth: 0.04, bevelSize: 0.008 }, densityKgPerM3: 1200, material: 'rubber' }),

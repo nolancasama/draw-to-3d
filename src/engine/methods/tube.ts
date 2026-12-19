@@ -225,7 +225,7 @@ export const tubeMethod: ConversionMethodImpl<TubeSettings> = {
   materials(s, ctx) { return projectedMaterials(s, ctx); },
 };
 
-function sweep(cl: Centerline, s: TubeSettings, ctx: MethodContext, inset: number): PartGeometry {
+export function sweep(cl: Centerline, s: TubeSettings, ctx: MethodContext, inset: number): PartGeometry {
   const { frame } = ctx;
   const mpp = frame.metersPerPixel;
   let M = Math.max(6, Math.round(s.segments));

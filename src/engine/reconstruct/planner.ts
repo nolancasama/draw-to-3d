@@ -1,10 +1,14 @@
 // reconstruct(): category-aware method selection on top of convert().
 // Recognition (optional) -> category -> family -> ordered method chain -> first method that works.
 // Every fallback is recorded with its reason; a fallback never claims a capability it lacks.
+import { analyzeAnatomyDetailed, prepareAnatomyInput } from '../anatomy/analyze';
+import { buildAnatomy, eraseBoundaryInk } from '../anatomy/build';
+import { ANATOMY_FAMILIES_IMPLEMENTED, ANATOMY_MIN_CONFIDENCE } from '../anatomy/layout';
 import { convert } from '../convert';
+import { computeProperties } from '../mesh/properties';
 import { defaultMethodSettings } from '../settings';
 import type {
-  ConversionMethod, ConversionResult, ConversionSettings, ConvertRequest, Diagnostic, MethodSettings,
+  ConversionMethod, ConversionResult, ConversionSettings, ConvertRequest, Diagnostic, DrawingDocument, MethodSettings, RGBA,
   RecognitionResult, ReconstructionInfo,
 } from '../types';
 import {
@@ -26,6 +30,60 @@ export interface ReconstructRequest extends ConvertRequest {
   categories?: CategoryDefinition[];
   /** Confidence needed to act on recognition without confirmation. */
   autoThreshold?: number;
+  /** Anatomical multipart reconstruction for animal categories. Default 'auto'. */
+  anatomy?: 'auto' | 'off';
+  /** Add far-side legs a side view hides (disclosed as inferred). Default true. */
+  inferHiddenLegs?: boolean;
+}
+
+type AnatomyOutcome = { status: 'built' | 'fallback' | 'unsupported' | 'off' | null; reason?: string; inferred?: string[] };
+
+/**
+ * Replaces an organic single-body result with anatomical parts when the category has an implemented
+ * body plan and the drawing segments reliably. Mutates r only on success.
+ */
+function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, category: CategoryDefinition | null): AnatomyOutcome {
+  const family = category?.anatomy;
+  if (!family) return { status: null };
+  if (req.anatomy === 'off') return { status: 'off' };
+  if (!ANATOMY_FAMILIES_IMPLEMENTED.includes(family)) return { status: 'unsupported' };
+  if (!r.ok || r.method !== 'inflate' || !r.texture) return { status: 'fallback', reason: 'The body could not be built as one organic shape first.' };
+  const input = prepareAnatomyInput({ drawing: req.drawing, assets: req.assets, settings: used }, family);
+  const { layout, reason } = analyzeAnatomyDetailed(input);
+  if (!layout) return { status: 'fallback', reason: reason ?? 'The drawing could not be divided into body parts.' };
+  if (layout.confidence < ANATOMY_MIN_CONFIDENCE) {
+    return { status: 'fallback', reason: `The body parts could not be told apart reliably (${Math.round(layout.confidence * 100)}%): ${layout.notes[0] ?? 'unclear structure'}` };
+  }
+  const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
+  const texture = { ...r.texture, data: r.texture.data.slice() };
+  eraseBoundaryInk(texture, layout.boundaryInk);
+  const b = buildAnatomy(layout, used, { inferHiddenLegs: req.inferHiddenLegs !== false, texture, paper, docWidth: texture.width, docHeight: texture.height });
+  if (typeof b === 'string') return { status: 'fallback', reason: b };
+  if (b.triangles > used.limits.maxTriangles) return { status: 'fallback', reason: `The parts would need ${b.triangles} triangles, above the ${used.limits.maxTriangles} limit.` };
+  // Totals over all parts. Parts overlap a little at the joints, which the total volume counts twice.
+  let total = 0, totalIdx = 0;
+  for (const p of b.parts) { total += p.positions.length; totalIdx += p.indices.length; }
+  const allPos = new Float32Array(total), allIdx = new Uint32Array(totalIdx);
+  let po = 0, io = 0;
+  for (const p of b.parts) {
+    allPos.set(p.positions, po);
+    for (let i = 0; i < p.indices.length; i++) allIdx[io + i] = p.indices[i] + po / 3;
+    po += p.positions.length; io += p.indices.length;
+  }
+  const solid = b.parts.every((p) => p.validation.closed && p.validation.manifold && p.validation.outwardOriented);
+  r.parts = b.parts;
+  r.texture = texture;
+  r.collision = b.collision;
+  delete r.spines;
+  r.properties = computeProperties(allPos, allIdx, used.material.densityKgPerM3, solid,
+    'At least one part is not a closed solid, so totals for the whole animal are not available.');
+  r.anatomy = b.anatomy;
+  r.diagnostics.stats.vertices = total / 3;
+  r.diagnostics.stats.triangles = totalIdx / 3;
+  r.diagnostics.messages.push(...b.notes, { severity: 'info', code: 'ANATOMY_BUILT',
+    message: `Built as ${b.parts.length} body parts (${b.anatomy.parts.map((p) => p.id).join(', ')}). Total volume counts the small overlaps at the joints.` });
+  if (req.debug && r.diagnostics.stages) r.diagnostics.stages.anatomy = layout.debug;
+  return { status: 'built', inferred: b.anatomy.inferred };
 }
 
 /** Errors that mean "this method can't represent the drawing": try the next one. Others stop. */
@@ -129,6 +187,7 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
     fallbacks.push({ method: chain[i].method, reason: blocking.message });
   }
   const r = result!;
+  const anatomy = selection === 'auto' ? attemptAnatomy(req, r, usedSettings, category) : { status: (category?.anatomy ? 'off' : null) as AnatomyOutcome['status'] };
   const requested = chain[0].method;
   const used = usedSettings.method.method;
   const hollow = r.parts.some((p) => p.capacity !== undefined);
@@ -146,9 +205,14 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   if (family?.capability === 'spine' && r.ok && !spine) {
     extraMessages.push({ severity: 'info', code: 'CAPABILITY_LOST', message: 'No centre line was produced, so this body has no spine for animation.' });
   }
-  if (category?.anatomy && r.ok) {
+  if (anatomy.status === 'unsupported' && r.ok) {
     extraMessages.push({ severity: 'info', code: 'ANATOMY_NOT_AVAILABLE',
-      message: `Anatomical (${category.anatomy}) reconstruction is not implemented yet: the ${category.name.toLowerCase()} is one rounded body with no limbs or skeleton.` });
+      message: `Anatomical (${category!.anatomy}) reconstruction is not implemented yet: the ${category!.name.toLowerCase()} is one rounded body with no limbs or skeleton.` });
+  }
+  if (anatomy.status === 'fallback' && r.ok) {
+    extraMessages.push({ severity: 'info', code: 'ANATOMY_FALLBACK',
+      message: `Built as one rounded body instead of separate body parts. ${anatomy.reason ?? ''}`.trim(),
+      suggestion: 'Draw the head, body and legs as clear shapes joined to each other.' });
   }
   if (needsConfirmation) {
     extraMessages.push({ severity: 'info', code: 'NEEDS_CONFIRMATION',
@@ -161,10 +225,10 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   r.reconstruction = {
     source, category: category?.id ?? null, categoryName: category?.name ?? null, confidence, alternatives, needsConfirmation,
     family: family?.id ?? null, requestedMethod: requested, usedMethod: used, fallbacks,
-    inferred: r.ok ? inferredFor(r, usedSettings) : [],
-    capabilities: { hollow, capacityM3: capacity, spine, articulated: false },
-    animationReadiness: spine ? 'spine' : 'static',
-    anatomy: category?.anatomy ? 'unsupported' : null,
+    inferred: r.ok ? [...(anatomy.status === 'built' ? [] : inferredFor(r, usedSettings)), ...(anatomy.inferred ?? [])] : [],
+    capabilities: { hollow, capacityM3: capacity, spine: spine && anatomy.status !== 'built', articulated: anatomy.status === 'built' },
+    animationReadiness: anatomy.status === 'built' ? 'rig' : spine ? 'spine' : 'static',
+    anatomy: anatomy.status,
     registryVersion: REGISTRY_VERSION, classifier,
   };
   return r;
