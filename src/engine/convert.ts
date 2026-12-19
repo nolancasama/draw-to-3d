@@ -34,13 +34,13 @@ function isDocument(d: unknown): d is DrawingDocument {
   return !!d && typeof d === 'object' && Array.isArray((d as DrawingDocument).layers);
 }
 
-export function convert(req: ConvertRequest): ConversionResult {
+export function convert(req: ConvertRequest, preserveDrawing = false): ConversionResult {
   const t0 = now();
   const diagnostics = emptyDiagnostics();
   const method = (req?.settings?.method?.method ?? 'extrude') as ConversionResult['method'];
   let result: ConversionResult;
   try {
-    result = run(req, diagnostics, method);
+    result = run(req, diagnostics, method, preserveDrawing);
   } catch (e) {
     diagnostics.messages.push({
       severity: 'error', code: 'INTERNAL_ERROR',
@@ -57,7 +57,7 @@ function failed(diagnostics: Diagnostics, method: ConversionResult['method']): C
   return { ok: false, formatVersion: ENGINE_FORMAT_VERSION, method, parts: [], texture: null, materials: [], properties: null, diagnostics };
 }
 
-function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult['method']): ConversionResult {
+function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult['method'], preserveDrawing: boolean): ConversionResult {
   const msg = (m: Diagnostic) => diag.messages.push(m);
   const err = (code: string, message: string, suggestion?: string) => {
     msg({ severity: 'error', code, message, suggestion });
@@ -275,7 +275,12 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
     return err('LIMIT_TRIANGLES', `The object would have about ${estimate} triangles, above the ${settings.limits.maxTriangles} limit.`,
       'Increase contour simplification or use a lower quality preset.');
   }
-  const ctx = { frame, settings };
+  // The drawing-preserving planner samples the already colour-bled texture when
+  // inferring unseen surfaces. Ordinary/manual methods keep their original path.
+  const paperMask = rep.records.some((r) => r.kind === 'fill-enclosed' || r.kind === 'fill-holes') ? rep.filledHoles : null;
+  const drawingTexture = preserveDrawing && method.id === 'inflate' && settings.preset !== 'faithful'
+    ? buildTexture(image, paper, paperMask, mask.width, k, settings.extraction.alphaThreshold, field.keyed) : undefined;
+  const ctx = { frame, settings, drawingTexture };
   if (method.check) {
     for (const s of shapes) {
       const why = method.check(s, settings.method, ctx);
@@ -330,8 +335,7 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
 
   // 9–10. Materials + texture
   const materials = method.materials(settings.method, ctx);
-  const paperMask = rep.records.some((r) => r.kind === 'fill-enclosed' || r.kind === 'fill-holes') ? rep.filledHoles : null;
-  const texture = buildTexture(image, paper, paperMask, mask.width, k, settings.extraction.alphaThreshold, field.keyed);
+  const texture = drawingTexture ?? buildTexture(image, paper, paperMask, mask.width, k, settings.extraction.alphaThreshold, field.keyed);
   diag.stats.textureWidth = texture.width;
   diag.stats.textureHeight = texture.height;
   stage('texture');

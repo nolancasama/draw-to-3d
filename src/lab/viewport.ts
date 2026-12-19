@@ -60,9 +60,9 @@ export class Viewport {
     this.controls = new OrbitControls(this.persp, this.renderer.domElement);
     this.controls.enableDamping = true;
 
-    this.hemi = new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.4);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0xc4c8cf, 1.7);
     this.scene.add(this.hemi);
-    this.key = new THREE.DirectionalLight(0xffffff, 2.2);
+    this.key = new THREE.DirectionalLight(0xffffff, 1.45);
     this.key.position.set(2, 4, 3);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(1024, 1024);
@@ -220,7 +220,7 @@ export class Viewport {
   setBounds(on: boolean): void { this.showBounds = on; this.applyMode(); }
   setCom(on: boolean): void { this.showCom = on; this.comMarker.visible = on && this.comAvailable && !!this.built; }
   setGrid(on: boolean): void { this.grid.visible = on; this.axes.visible = on; }
-  setLight(intensity: number): void { this.key.intensity = 2.2 * intensity; this.hemi.intensity = 1.4 * intensity; }
+  setLight(intensity: number): void { this.key.intensity = 1.45 * intensity; this.hemi.intensity = 1.7 * intensity; }
 
   private applyMode(): void {
     this.clearHelpers();

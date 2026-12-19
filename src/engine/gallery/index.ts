@@ -319,6 +319,12 @@ function addReconstruction(add: (it: GalleryItem) => void): void {
     [ellipse(300, 340, 167, 155, RED), stroke([P(300, 190), P(309, 115)], 23, BROWN),
       polygon([P(311, 132), P(344, 85), P(407, 89), P(381, 120), P(335, 135)], DARKGREEN)],
     { ok: true, closed: true, components: 3, codes: ['MULTIPART_RECONSTRUCTION'] });
+  R('apple-asymmetric', 'Hand-drawn apple', 'Uneven shoulders, a deep top dip and an off-centre leaning stem should survive the front projection.', 'apple',
+    [polygon([P(320, 205), P(275, 169), P(217, 158), P(163, 181), P(126, 235), P(116, 310), P(130, 385),
+      P(172, 454), P(228, 488), P(280, 477), P(313, 490), P(371, 465), P(414, 413), P(449, 334),
+      P(454, 262), P(433, 205), P(393, 180), P(353, 181)], RED, BLACK, 7),
+      stroke([P(322, 206), P(331, 153), P(352, 115)], 23, BROWN), ellipse(191, 268, 17, 27, WHITE)],
+    { ok: true, closed: true, components: 2, method: 'inflate', codes: ['MULTIPART_RECONSTRUCTION', 'DRAWING_FIDELITY'] });
   R('pear-stem', 'Pear with stem', 'The stem is separated from the narrower upper fruit silhouette.', 'pear',
     [polygon(profile(300, [[170, 24], [195, 43], [245, 65], [310, 113], [375, 145], [440, 133], [486, 58], [497, 2]]), YELLOW),
       stroke([P(300, 175), P(294, 130), P(282, 103)], 21, BROWN)],
