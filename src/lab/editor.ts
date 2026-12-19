@@ -2,6 +2,7 @@
 // only for transient previews (the stroke being drawn, shape rubber bands, grid, overlays).
 import { applyOp, compositeOver, createRaster, renderLayer, type DrawOp, type Point, type RasterImage, type RGBA } from '../engine';
 import { History, rgbaToHex, type LabState } from './state';
+import { PART_COLORS } from './partColors';
 
 let opSeq = 0;
 const newId = () => `op-${Date.now().toString(36)}-${(opSeq++).toString(36)}`;
@@ -367,6 +368,38 @@ export class Editor {
     if (ov.rawContours) {
       c.lineWidth = 1;
       for (const k of st.rawContours) { c.strokeStyle = k.isHole ? 'rgba(255,140,0,0.9)' : 'rgba(230,30,30,0.9)'; ring(k.points); c.stroke(); }
+    }
+    const an = st.anatomy;
+    if (ov.anatomy && an) {
+      // Same colours as the 3D "Parts" view: region i takes the colour of its part's index.
+      const partIndex = new Map((this.state.result?.anatomy?.parts ?? []).map((p, i) => [p.id, i]));
+      const L = an.labels, img = new ImageData(L.width, L.height);
+      const rgb = an.regions.map((g) => {
+        const i = g.partId ? partIndex.get(g.partId) : undefined;
+        const hex = i === undefined ? 0x9e9e9e : PART_COLORS[i % PART_COLORS.length];
+        return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+      });
+      for (let i = 0; i < L.data.length; i++) {
+        const k = L.data[i];
+        if (!k) continue;
+        const [r, g, b] = rgb[k - 1], p = i * 4;
+        img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 150;
+      }
+      const tmp = document.createElement('canvas');
+      tmp.width = L.width; tmp.height = L.height;
+      tmp.getContext('2d')!.putImageData(img, 0, 0);
+      c.imageSmoothingEnabled = false;
+      c.drawImage(tmp, 0, 0, L.width * st.maskScale, L.height * st.maskScale);
+      c.strokeStyle = '#ffffff'; c.lineWidth = 1.5;
+      for (const d of an.decorations) c.strokeRect(d.box[0], d.box[1], d.box[2], d.box[3]);
+      c.font = '12px system-ui, sans-serif';
+      for (const g of an.regions) {
+        if (!g.partId || g.outline.length < 2) continue;
+        let x = 0, y = 0;
+        for (let i = 0; i < g.outline.length; i += 2) { x += g.outline[i]; y += g.outline[i + 1]; }
+        x /= g.outline.length / 2; y /= g.outline.length / 2;
+        c.fillStyle = 'rgba(0,0,0,0.65)'; c.fillText(g.partId, x - c.measureText(g.partId).width / 2, y);
+      }
     }
     if (ov.simplified) {
       c.lineWidth = 2;

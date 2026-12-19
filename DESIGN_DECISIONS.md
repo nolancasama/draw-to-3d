@@ -398,3 +398,76 @@ always one continuous outline, often left open. That drove these rules:
   first thing to optimise if N100 measurements need it.
 - The remaining misses are mostly outlines still open after bridging, legs
   drawn merged together, or very sketchy horses. They fall back honestly.
+
+**3D build and rig (`anatomy/build.ts`; Claude, directly, after Codex hit its
+usage limit).**
+- **Builders.** `reconstruct()` first runs the organic chain as before. For an
+  implemented family it then replaces that single body with the anatomical
+  parts. It keeps the chain's texture, materials and diagnostics, so the
+  fallback is exactly the previous result.
+- **Join method.** No builder was changed for joins. A child's region is grown
+  into its parent by 0.9× its own inscribed radius, so the edge where its
+  inflation thins out sits inside the parent. A leg or tail tube starts
+  1.6 radii back inside the parent along its axis.
+- **Thickness by role**, relative to the part's widest inscribed diameter:
+  - torso 0.8;
+  - head 0.9, so a head drawn as a circle comes out nearly round;
+  - muzzle 0.75;
+  - ear 0.3.
+
+  Each part's sampling resolution scales with its size, which keeps mesh
+  density uniform.
+- **Depth placement.**
+  - Side view: near legs and ears are placed toward the viewer and far ones
+    away from it, at up to 0.5× the torso's half-depth. This is clamped to the
+    torso's measured local thickness at the attach point, so a leg never floats
+    beside a thin belly edge.
+  - Front view: legs are moved forward.
+  - Single-line legs and tails get a radius of at least 0.16× the torso's
+    inscribed radius.
+- **Hidden far legs.** These are added only when the layout says
+  `hiddenLegsLikely` (a side view showing two or fewer legs) and no far leg was
+  drawn. Each is a mirror copy behind its near leg, with the same texture. They
+  are listed in `inferred`, can be turned off with `inferHiddenLegs: false`,
+  and are never added to a front view.
+- **Joint limits** (rest pose, in the part's local frame):
+
+  | Part | Joint | Limits |
+  |---|---|---|
+  | head | ball | swing 40°, twist 30° |
+  | leg, side view | hinge about z | ±60° |
+  | leg, front view | hinge about x | ±30° |
+  | tail | ball | swing 70°, twist 20° |
+  | ear | hinge | ±20° |
+  | muzzle, torso | fixed | – |
+
+  Local +Y runs from the pivot along the part, and +Z is the viewer
+  direction. The pivot and attach point are the cut midpoint.
+- **Texture.** Boundary ink is removed by filling it from the nearest pixel
+  that is not boundary ink. Eyes and stripes are never in that mask.
+- **Totals.** Total volume and mass count the small overlaps at the joints
+  twice. This is said in ANATOMY_BUILT.
+  - Rejected: subtracting the overlaps with CSG, which is too costly for a few
+    percent.
+- **Collision.** Legs and tails are capsules; other parts use their triangle
+  mesh.
+- **Measured (NolanPC).**
+  - No anatomical part fails mesh validation, across 57 animal drawings.
+  - Built: 22 of 57, which is all 8 synthetic, 1 gallery horse and 13 of the
+    held-out drawings.
+  - `reconstruct()` takes 262 ms median and 758 ms at most for animals, about
+    2.5× single-body inflation. This is above the ~2× hoped for. The cost is
+    the second rasterization for bridging, plus per-part full-grid distance
+    transforms; it should be measured on an N100 before optimising.
+
+**Lab debug views.**
+- Three display modes:
+  - **Parts**: a flat colour per part.
+  - **Joints**: the textured model with pivots (orange drawn, purple
+    inferred), rest axes (cyan) and parent links (grey).
+  - **Exploded**: parts pushed away from the torso.
+- A **Body parts** overlay on the drawing (Debug tab) uses the same colours,
+  with part names and white boxes around surface marks.
+- An Anatomy row in the Reconstruction table gives the status, view,
+  confidence, drawn and inferred parts, or the fallback reason.
+- The original drawing and contours already had views.

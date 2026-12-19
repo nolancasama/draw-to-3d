@@ -223,7 +223,8 @@ function ensureActiveLayer(): void {
 function buildViewToolbar(): void {
   const host = $('#view-toolbar');
   const views: [ViewName, string][] = [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['iso', 'Reset']];
-  const modes: [DisplayMode, string][] = [['texture', 'Texture'], ['solid', 'Solid'], ['wireframe', 'Wire'], ['collision', 'Collision']];
+  const modes: [DisplayMode, string][] = [['texture', 'Texture'], ['solid', 'Solid'], ['wireframe', 'Wire'], ['collision', 'Collision'],
+    ['parts', 'Parts'], ['joints', 'Joints'], ['exploded', 'Exploded']];
   host.innerHTML = `
     <div class="seg" data-testid="projection"><button data-proj="perspective" aria-pressed="true">Persp</button><button data-proj="orthographic" aria-pressed="false">Ortho</button></div>
     <div class="seg">${views.map(([v, t]) => `<button data-view="${v}" data-testid="view-${v}">${t}</button>`).join('')}</div>

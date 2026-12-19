@@ -32,7 +32,9 @@ and run `npm run test:godot`. Consumers vendor the folder; never fix a vendored 
 
 - Port 4186 (worktree: 4286).
 - Unit tests: `npm test` (vitest, Node). On Windows, run vitest from PowerShell,
-  not Git Bash.
+  not Git Bash. Sandboxed workers where vitest/esbuild cannot start: use the
+  `anatomy:probe` pattern (tsc to CommonJS, `tools/probe-run.cjs`) to run engine
+  code under plain Node.
 - Typecheck: `npm run typecheck`. Build: `npm run build`.
 - Browser: `npm run e2e` (functional), `npm run e2e:visual`, `npm run e2e:perf`.
   Browser scripts take the machine-wide test lock. Use 1 Playwright worker, on
@@ -45,7 +47,9 @@ and run `npm run test:godot`. Consumers vendor the folder; never fix a vendored 
 | `src/engine/raster/` | `tests/unit/raster.test.ts`, gallery tests |
 | `src/engine/pipeline/`, `methods/`, `mesh/` | `tests/unit/*.test.ts`, `tests/unit/gallery.test.ts` |
 | `src/engine/methods/` (volumetric: sphere, revolve, heightfield, tube, shared) | `tests/unit/methods.test.ts`, gallery tests, then `tests/visual/reconstruction.spec.ts` (judge the renders: outline ink, flanges, poles) |
-| `src/engine/reconstruct/` | `tests/unit/methods.test.ts` (planner), `tests/unit/recognition.test.ts` (registry labels), `tests/e2e/reconstruction.spec.ts` |
+| `src/engine/reconstruct/` | `tests/unit/methods.test.ts` (planner), `tests/unit/recognition.test.ts` (registry labels), `tests/unit/anatomy-build.test.ts`, `tests/e2e/reconstruction.spec.ts` |
+| `src/engine/anatomy/` (2D analysis) | `npm run anatomy:probe` (no esbuild: works in sandboxed workers; prints the real-drawing score), `tests/unit/anatomy.test.ts`, `tests/unit/anatomy-heldout.test.ts` |
+| `src/engine/anatomy/build.ts` | `npm run anatomy:build-probe`, `tests/unit/anatomy-build.test.ts`, `tests/e2e/anatomy.spec.ts`, then `tests/visual/anatomy.spec.ts` (judge the renders from every angle: joins, floating legs, pinches) |
 | `src/recognition/`, `public/models/` | `tests/unit/recognition.test.ts` (PyTorch parity), `tests/e2e/reconstruction.spec.ts` |
 | `src/engine/io/` | `tests/unit/io.test.ts` |
 | `src/engine/worker/` | `tests/e2e/conversion.spec.ts` |

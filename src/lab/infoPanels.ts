@@ -43,7 +43,8 @@ export function renderResults(host: HTMLElement, state: LabState): void {
       ['Object', rc.categoryName ? `${esc(rc.categoryName)} (${src[rc.source]}${rc.source === 'recognized' && rc.confidence !== null ? `, ${Math.round(rc.confidence * 100)}%` : ''})` : esc(src[rc.source])],
       ['Method', rc.requestedMethod === rc.usedMethod ? esc(rc.usedMethod) : `${esc(rc.usedMethod)} <span class="fail">(wanted ${esc(rc.requestedMethod)})</span>`],
       ['Hollow', rc.capabilities.hollow ? `yes, holds ${((rc.capabilities.capacityM3 ?? 0) * 1e6).toFixed(0)} ml` : 'no'],
-      ['Animation', rc.animationReadiness === 'spine' ? 'spine (segment chain)' : 'static (no skeleton)'],
+      ['Animation', rc.animationReadiness === 'rig' ? 'rig (parts with joints)' : rc.animationReadiness === 'spine' ? 'spine (segment chain)' : 'static (no skeleton)'],
+      ...(rc.anatomy ? [['Anatomy', anatomySummary(r)] as [string, string]] : []),
       ['Collision', esc(summarizeCollision(r))],
     ];
     parts.push(`<div class="section" data-testid="reconstruction"><div class="section-head"><h4>Reconstruction</h4></div><table class="kv">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`);
@@ -84,6 +85,20 @@ export interface DebugHooks {
 }
 
 /** Static controls are built once; dynamic readouts refresh via updateDebug. */
+/** One line for the Reconstruction table: what the anatomy step did, how sure it was, and why not. */
+function anatomySummary(r: ConversionResult): string {
+  const rc = r.reconstruction!, a = r.anatomy;
+  if (rc.anatomy === 'built' && a) {
+    const view: Record<string, string> = { 'side-left': 'side view, facing left', 'side-right': 'side view, facing right', front: 'front view', unknown: 'view unclear' };
+    const drawn = a.parts.filter((p) => p.source === 'drawn').length, added = a.parts.length - drawn;
+    return `<span data-testid="anatomy-status">${a.status === 'full' ? 'built' : 'built (partial)'}</span>, ${view[a.view]}, ${Math.round(a.confidence * 100)}% sure: `
+      + `${drawn} drawn part${drawn === 1 ? '' : 's'}${added ? ` + ${added} inferred` : ''} (${a.parts.map((p) => esc(p.id)).join(', ')})`;
+  }
+  const why = r.diagnostics.messages.find((m) => m.code === 'ANATOMY_FALLBACK' || m.code === 'ANATOMY_NOT_AVAILABLE');
+  const label: Record<string, string> = { fallback: 'not used (one rounded body)', unsupported: 'not available for this animal yet', off: 'turned off' };
+  return `<span data-testid="anatomy-status">${label[rc.anatomy!] ?? esc(String(rc.anatomy))}</span>${why && rc.anatomy === 'fallback' ? `: ${esc(why.message.replace(/^Built as one rounded body instead of separate body parts\. /, ''))}` : ''}`;
+}
+
 export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks): void {
   host.innerHTML = `
     <div class="section"><div class="section-head"><h4>Test gallery</h4></div>
@@ -95,7 +110,8 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
       <label class="check"><input type="checkbox" data-ov="mask"> Foreground mask (green added, red removed)</label><br>
       <label class="check"><input type="checkbox" data-ov="rawContours"> Raw contours</label><br>
       <label class="check"><input type="checkbox" data-ov="simplified" data-testid="ov-simplified"> Simplified contours (blue = holes)</label><br>
-      <label class="check"><input type="checkbox" data-ov="triangulation"> Cap triangulation</label>
+      <label class="check"><input type="checkbox" data-ov="triangulation"> Cap triangulation</label><br>
+      <label class="check"><input type="checkbox" data-ov="anatomy" data-testid="ov-anatomy"> Body parts (colour per part, white boxes = surface marks)</label>
     </div>
     <div class="section"><div class="section-head"><h4>Show in 3D</h4></div>
       <label class="check"><input type="checkbox" data-v3="normals"> Vertex normals</label><br>

@@ -5,8 +5,9 @@ import { VertexNormalsHelper } from 'three/addons/helpers/VertexNormalsHelper.js
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import type { ConversionResult } from '../engine';
 import { buildObject, disposeObject, type BuiltObject } from '../adapters/three';
+import { PART_COLORS } from './partColors';
 
-export type DisplayMode = 'texture' | 'solid' | 'wireframe' | 'collision';
+export type DisplayMode = 'texture' | 'solid' | 'wireframe' | 'collision' | 'parts' | 'joints' | 'exploded';
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso';
 
 export interface ViewportStats { fps: number; drawCalls: number; triangles: number; geometries: number; textures: number; renderer: string }
@@ -23,6 +24,8 @@ export class Viewport {
   /** Side-by-side comparison objects (replaces `built` while active). */
   private compare: { built: BuiltObject; label: THREE.Sprite }[] = [];
   private helpers = new THREE.Group();
+  /** Per-part flat materials for the anatomy debug modes (disposed with the object). */
+  private partMats: THREE.MeshStandardMaterial[] = [];
   private key: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private grid: THREE.GridHelper;
@@ -199,6 +202,8 @@ export class Viewport {
 
   private clearObject(): void {
     this.clearHelpers();
+    for (const m of this.partMats) m.dispose();
+    this.partMats = [];
     if (this.built) { disposeObject(this.built.group); this.built = null; }
     for (const c of this.compare) {
       disposeObject(c.built.group);
@@ -226,7 +231,7 @@ export class Viewport {
     this.clearHelpers();
     const all = this.built ? [this.built] : this.compare.map((c) => c.built);
     if (!all.length) return;
-    const textured = this.mode === 'texture' || this.mode === 'collision';
+    const textured = this.mode === 'texture' || this.mode === 'collision' || this.mode === 'joints';
     for (const [name, m] of all.flatMap((b) => Object.entries(b.materials))) {
       const orig = m.userData.orig as { map: THREE.Texture | null; color: THREE.Color; opacity: number; transparent: boolean };
       m.map = textured ? orig.map : null;
@@ -238,12 +243,67 @@ export class Viewport {
     }
     const b = this.built;
     if (!b) return;
+    this.applyAnatomyMode(b);
     if (this.mode === 'collision') this.addCollisionHelpers(b);
     if (this.showNormals) {
       const len = Math.max(this.size.x, this.size.y, this.size.z) * 0.04;
       for (const mesh of b.meshes) this.helpers.add(new VertexNormalsHelper(mesh, len, 0xff3366));
     }
     if (this.showBounds) this.helpers.add(new THREE.Box3Helper(new THREE.Box3().setFromObject(b.group), 0x3366ff));
+  }
+
+  /**
+   * Anatomy debug modes. parts: one flat colour per anatomical part. exploded: the same, with each part
+   * pushed away from the torso along its pivot direction. joints: the textured model with pivots (dots;
+   * purple = inferred part), each part's rest axis (cyan, its length) and the link to its parent (grey).
+   */
+  private applyAnatomyMode(b: BuiltObject): void {
+    const a = this.result?.anatomy;
+    for (const mesh of b.meshes) {
+      if (mesh.userData.restMaterial) mesh.material = mesh.userData.restMaterial;
+      mesh.position.set(0, 0, 0);
+    }
+    if (!a) return;
+    const byMesh = new Map(a.parts.map((p, i) => [p.meshPartId, { p, i }]));
+    if (this.mode === 'parts' || this.mode === 'exploded') {
+      const root = a.parts.find((p) => p.parent === null);
+      const span = Math.max(this.size.x, this.size.y, this.size.z);
+      for (const mesh of b.meshes) {
+        const e = byMesh.get(mesh.name);
+        if (!e) continue;
+        if (!mesh.userData.restMaterial) mesh.userData.restMaterial = mesh.material;
+        const mat = this.partMats[e.i] ?? (this.partMats[e.i] = new THREE.MeshStandardMaterial({ color: PART_COLORS[e.i % PART_COLORS.length], roughness: 0.7 }));
+        mesh.material = mat;
+        if (this.mode === 'exploded' && root && e.p.parent) {
+          const d = new THREE.Vector3(...e.p.pivot).sub(new THREE.Vector3(...root.pivot));
+          if (d.lengthSq() < 1e-12) d.set(0, 1, 0);
+          // Grandchildren (ears, muzzle) move a little further than their parent.
+          const depth = e.p.parent === root.id ? 1 : 1.5;
+          mesh.position.copy(d.normalize().multiplyScalar(span * 0.22 * depth));
+        }
+      }
+    }
+    if (this.mode === 'joints') {
+      const dot = new THREE.SphereGeometry(Math.max(this.size.x, this.size.y) * 0.015 + 0.002, 12, 8);
+      for (const p of a.parts) {
+        const at = new THREE.Vector3(...p.pivot);
+        const m = new THREE.Mesh(dot, new THREE.MeshBasicMaterial({ color: p.source === 'inferred' ? 0xb388ff : 0xff6d00, depthTest: false }));
+        m.position.copy(at); m.renderOrder = 12;
+        this.helpers.add(m);
+        const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(...p.rotation));
+        const bone = new THREE.Line(new THREE.BufferGeometry().setFromPoints([at, at.clone().addScaledVector(dir, p.length)]),
+          new THREE.LineBasicMaterial({ color: 0x00bcd4, depthTest: false }));
+        bone.renderOrder = 11;
+        this.helpers.add(bone);
+        const parent = p.parent ? a.parts.find((q) => q.id === p.parent) : null;
+        if (parent) {
+          const link = new THREE.Line(new THREE.BufferGeometry().setFromPoints([at, new THREE.Vector3(...parent.pivot)]),
+            new THREE.LineBasicMaterial({ color: 0x607d8b, depthTest: false }));
+          link.renderOrder = 11;
+          this.helpers.add(link);
+        }
+      }
+    }
   }
 
   /** Collision primitives (green), the triangle mesh where that is the collider, and the spine (orange). */

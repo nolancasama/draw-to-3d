@@ -1,12 +1,11 @@
 # Current State
 
 ## Status
-Phase 1 (flat extrusion engine + lab) is complete. Phase 2, category-aware
-reconstruction, landed on 2026-12-09:
-- seven methods;
-- a category registry and planner;
-- optional Quick, Draw! recognition;
-- an expanded gallery.
+- Phase 1 (flat extrusion engine + lab): complete.
+- Phase 2, category-aware reconstruction: landed 2026-12-09.
+- Phase 3, anatomical multipart reconstruction for quadrupeds: landed
+  2026-12-19 (DESIGN_DECISIONS 2026-12-19). Not integrated into Magic
+  Stationery.
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -14,68 +13,85 @@ Live: https://nolancasama.github.io/draw-to-3d/
 
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
-  `src/engine/types.ts`, contract version 2.
+  `src/engine/types.ts`, contract version 3 (additive over v2).
   - Raster-first pipeline: mask → repairs → components → contours → simplify →
     earcut → method build.
-  - Methods (`methods/`): extrude, bevel, sphere, ellipsoid, lathe (solid or
-    hollow container with capacity), inflate, tube (with spine).
-  - Results carry `collision` (sphere/capsule/convex hulls/triangle mesh),
-    `spines` and `reconstruction`.
-  - `reconstruct/`: registry of about 90 categories → 8 families → method
-    chains. `reconstruct(req)` picks the method, falls back, and explains why.
-  - Mesh validation, mass properties, project/engine-data IO, a gallery of
-    about 140 items (including 50 real Quick, Draw! drawings), and the worker
-    client (`convert` and `reconstruct`).
-- `src/engine/profile/` + `godot/addons/draw_to_3d/`: vector profile solids and
-  their GDScript port (21/21 conformance). Unchanged by Phase 2. Consumer:
-  Other-Games/drawn-expedition.
-- `src/recognition/`: vendored magic-stationery sketch CNN (138 labels), with
-  the model at `public/models/sketch-model.bin`. Runs on the main thread in the
-  lab and is optional.
-- `src/adapters/three/`, `src/lab/`, `src/main.ts`: the lab.
-  - "What is it?" panel: Automatic or Manual method, object picker,
-    recognition chips, Compare methods, Fine-tune.
-  - Viewport shows collision shapes and spines.
-- `tools/calibrate-recognition.ts`: recognition calibration on held-out Quick,
-  Draw! data. Results are in DESIGN_DECISIONS (2026-12-09).
+  - Methods: extrude, bevel, sphere, ellipsoid, lathe (solid or hollow),
+    inflate, tube.
+  - `reconstruct/`: registry (version 2; anatomy uses `AnatomyFamily` names) →
+    families → method chains. When an animal family is implemented, it then
+    attempts anatomy.
+- `src/engine/anatomy/`, quadrupeds only (dog, cat, horse and the other
+  registry quadrupeds):
+  - `input.ts`: analysis masks. Includes open-stroke bridging (`bridge.ts`)
+    and wider gap closing for open outlines.
+  - `analyze.ts`: segmentation and labelling into an `AnatomyLayout`, the seam
+    between analysis and building (`layout.ts`). Cues are ink-enclosed regions,
+    each split again at its own constrictions, plus a width-profile neck finder
+    (`neck.ts`).
+  - `analyzeAnatomyDetailed` gives the reason when segmentation gives up.
+  - `build.ts`: per-part closed meshes (inflated torso, head, ears and muzzle;
+    tube legs and tail), with child regions grown into the parent so joins hide.
+    It also builds the rig (`AnatomyPart`: pivot, attach point, rest rotation,
+    length, joint limits), adds hidden far legs for two-legged side views, and
+    erases boundary ink from the texture.
+  - Below confidence 0.5, or on any failure, the result falls back to the
+    organic single body with ANATOMY_FALLBACK and the reason.
+  - Bird, fish, serpentine, upright, elephant and insect report
+    ANATOMY_NOT_AVAILABLE.
+- Lab:
+  - display modes Parts, Joints and Exploded;
+  - a Debug → "Body parts" overlay on the drawing;
+  - an Anatomy row in the Reconstruction panel.
+- `src/engine/profile/` and its Godot port: unchanged.
+- `src/recognition/`: unchanged (the bundled Quick, Draw! CNN).
+- Tools:
+  - `npm run anatomy:probe` and `npm run anatomy:build-probe`: tsc to
+    CommonJS, run with plain Node, so they also work in sandboxed workers where
+    vitest cannot start.
+  - `tests/fixtures/quickdraw-animals*.json`: 43 held-out real drawings,
+    labelled body / face / fragment.
 
-## Tests (2026-12-09, NolanPC)
-- `npm run test:engine`: 184 unit tests pass (run vitest from PowerShell). They
-  include model parity with PyTorch, registry labels, the planner, and every
-  gallery item through its intended method.
-- `npm run e2e`: 25 functional specs pass on a hardware GPU (GTX 1080, ANGLE
-  D3D11), including 6 reconstruction specs.
-- `tests/visual/reconstruction.spec.ts`: evidence for 20 reconstruction items,
-  plus collision, wireframe and compare views. Reviewed by Claude on
-  2026-12-09. Fixed after that review:
-  - outline ink smearing over curved sides;
-  - mug-handle flanges;
-  - pole and tip ink dots;
-  - a perspective cup reduced to a sliver;
-  - gallery data (clipped spiral, faceted egg).
-- Node engine time is about 40–160 ms per reconstruction item (i7-6700K).
+## Tests (2026-12-19, NolanPC)
+- `npm run test:engine`: 229 unit tests pass (from PowerShell). This includes
+  anatomy analysis, the build (closed parts, a valid rig, hidden-leg rules,
+  fallback, export) and a real-drawing regression with a floor of 13/24 bodies
+  and 0/17 faces given legs.
+- Browser: `tests/e2e/anatomy.spec.ts` (functional) and
+  `tests/visual/anatomy.spec.ts` (evidence). See the session's final report
+  for their results.
 
 ## Known issues / limits
-- Small residual ink specks where a lathe profile turns sharply (vase
-  neck/shoulder corner).
-- Faint facet bands on gallery items drawn as coarse polygons (bowl).
-- Recognition: top-1 accuracy 78% on held-out drawings. Below 0.5 confidence
-  the result asks for confirmation.
-- Some real cups are perspective drawings that don't revolve. They fall back to
-  inflation, with METHOD_FALLBACK and CAPABILITY_LOST.
-- Deferred: multipart/anatomy reconstruction, skinning and the full
-  Draw-to-Life contract, a Godot port of the new methods, and N100 Chromebook
-  measurement.
-- Main bundle about 620 kB (Three.js), not code-split.
+- Real drawings: 13 of 24 held-out whole animals build anatomically. The rest
+  fall back honestly. Causes:
+  - outlines still open after bridging;
+  - legs drawn merged together;
+  - very sketchy horses.
+- Speed: anatomy analysis takes ~33 ms median. Animal `reconstruct()` takes
+  ~262 ms median and 758 ms at most on an i7-6700K, about 2.5× single-body
+  inflation. Not yet measured on an N100.
+- Total volume and mass of an anatomical model count the joint overlaps
+  (a few percent).
+- Hidden far legs are mirror copies of the near legs.
+- Front-view quadrupeds get only the legs that were drawn.
+- Inherited from Phase 2: lathe ink specks, coarse-polygon facets,
+  recognition top-1 accuracy of 78%, and a main bundle of about 620 kB.
 
 ## Next steps
-1. Measure on a real N100 Chromebook (`npm run e2e:perf`, `npm run bench`), then
-   optimize the per-pixel stages (see DESIGN_DECISIONS 2026-12-06).
-2. Multipart reconstruction (separate parts that keep their own families), then
-   anatomy templates driven by the registry's `anatomy` field.
-3. Port the volumetric methods to GDScript if a Godot game needs them.
-4. Phase 1b: selection and transform tools for vector ops.
+1. Measure animal reconstruction on a real N100 Chromebook. If it is slow,
+   optimise the per-part distance transforms and the second rasterization for
+   bridging.
+2. Raise the real-drawing score: legs merged in the drawing, and outlines that
+   stay open. Use `npm run anatomy:probe` and raise `BODY_FLOOR` in
+   `tests/unit/anatomy-heldout.test.ts` as it improves.
+3. Procedural animation (walk, tail wag, head turn) on the rig. Then, once
+   quadrupeds hold up, the next family templates (bird, fish).
+4. Integrate into Magic Stationery only after the above.
 
 ## Codex / delegated work
-None in flight. Phase 2 was implemented by Claude directly, at the user's
-request ("no codex this time").
+None in flight.
+- The analysis slice was implemented by Codex (chain a213b77d, accepted after
+  review). Its correction round (f46d141a) stopped on a Codex usage limit
+  (saved record, 2026-12-19).
+- Claude finished the analysis tuning, the 3D build and the lab directly, as
+  the user instructed ("do yourself if codex runs out").
