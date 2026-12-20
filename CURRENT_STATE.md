@@ -4,8 +4,9 @@
 - Phase 1 (flat extrusion engine + lab): complete.
 - Phase 2, category-aware reconstruction: landed 2026-12-09.
 - Phase 3, anatomical multipart reconstruction for quadrupeds: landed
-  2026-12-19 (DESIGN_DECISIONS 2026-12-19). Not integrated into Magic
-  Stationery.
+  2026-12-19 (DESIGN_DECISIONS 2026-12-19). Rebuilt 2026-12-20 as independent
+  part volumes with inferred hidden contours and local joint collars
+  (DESIGN_DECISIONS 2026-12-20). Not integrated into Magic Stationery.
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -30,7 +31,8 @@ blocked in this execution environment).
 
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
-  `src/engine/types.ts`, contract version 4 (additive: `MeshPart.skin`).
+  `src/engine/types.ts`, contract version 5 (independent volumes, debug contours
+  and collars; the four-influence skin remains additive).
   - Raster-first pipeline: mask → repairs → components → contours → simplify →
     earcut → method build.
   - Methods: extrude, bevel, sphere, ellipsoid, lathe (solid or hollow),
@@ -47,24 +49,37 @@ blocked in this execution environment).
     each split again at its own constrictions, plus a width-profile neck finder
     (`neck.ts`).
   - `analyzeAnatomyDetailed` gives the reason when segmentation gives up.
-  - `thickness.ts` + `build.ts`: ONE continuous body. `convert()` inflates the
-    drawn outline with a per-point depth (local thickness × role depth, blended
-    across joins), so the side view is the drawing and parts flow into each
-    other. The parts become per-vertex skin weights (`MeshPart.skin`, 4
-    influences) and the rig (`AnatomyPart`: pivot, attach point, rest rotation,
-    length, joint limits). Near/far legs and ears are offset in depth by weight.
-    Hidden far legs (two-legged side views) are the only separate meshes.
+  - `volumes.ts` + `build.ts`: each labelled part is an independent closed
+    inflated mesh with a cropped local thickness field. Head, torso and neck
+    cuts receive tangent-following Hermite completion inside the drawn
+    silhouette (35% added-area cap); appendages extend into their parent.
+    Local flare collars carry own/parent skin weights; the rest follows its
+    own bone. Near/far placement uses rigid mesh offsets. Hidden far legs use
+    the same part builder. `joints.ts` bounds collar movement at rig limits.
+    `thickness.ts` retains role proportions and texture cleanup lookups only.
+  - Debug anatomy includes completed/extended outlines with inferred-point
+    flags and joint blend radii. Rig parts expose blend radii in metres.
   - Texture: the outer outline and the join lines are recoloured with the
     interior colour (eyes and markings kept); each part's unseen side takes its
-    own representative colour.
+    own representative colour. Hidden added areas use that colour on both
+    sides, so a torso completed behind a head cannot borrow its face.
   - Below confidence 0.5, or on any failure, the result falls back to the
     organic single body with ANATOMY_FALLBACK and the reason.
   - Bird, fish, serpentine, upright, elephant and insect report
     ANATOMY_NOT_AVAILABLE.
 - Lab:
-  - display modes Parts (vertex colours from the skin weights), Joints and
-    Exploded (vertices moved by weight);
-  - a Debug → "Body parts" overlay on the drawing;
+  - display modes:
+    - Parts: vertex colours from the skin weights, so collars show as a
+      gradient.
+    - Volumes: each part see-through, showing its completed hidden shape.
+    - Joints: pivots, bones and the blend spheres.
+    - Exploded: parts moved rigidly.
+  - Pose preview, shown for anatomical results: Rest, Head turn, Tail wag,
+    Leg swing, Ear flick and All. It uses CPU skinning within the joint
+    limits. The lab returns to Rest before any export, because the viewport
+    shares vertex arrays with the result.
+  - Debug overlays on the drawing: "Body parts", and "Hidden contours &
+    joints" (inferred segments dashed, blend radii in yellow);
   - an Anatomy row in the Reconstruction panel.
 - `src/engine/profile/` and its Godot port: unchanged.
 - `src/recognition/`: unchanged (the bundled Quick, Draw! CNN).
@@ -75,15 +90,19 @@ blocked in this execution environment).
   - `tests/fixtures/quickdraw-animals*.json`: 43 held-out real drawings,
     labelled body / face / fragment.
 
-## Tests (2026-12-19, NolanPC)
-- `npm run test:engine`: 247 unit tests pass (from PowerShell). This includes
-  anatomy analysis, the build (closed solids, valid skin and rig, silhouette
-  equals the drawing, legs full-width to the foot, outline/join ink removed with
-  marks kept, hidden-leg rules, fallback, export) and a real-drawing regression
-  with a floor of 13/24 bodies and 0/17 faces given legs.
-- Browser: `tests/e2e/anatomy.spec.ts` passes (2/2, GTX 1080).
-  `tests/visual/anatomy.spec.ts` captures evidence to `test-results/evidence/`
-  (reviewed by eye, no pixel diff).
+## Tests (2026-12-20, NolanPC)
+- `npm run test:engine`: 251 unit tests pass (from PowerShell). Among them:
+  - cat and dog, front and side: head and torso are separate closed round
+    volumes, both completed behind the overlap; the drawn silhouette is kept;
+    no floating parts; the hidden area never takes the face's colour; collars
+    stay attached at the joint limits;
+  - a real-drawing regression with a floor of 13/24 bodies and 0/17 faces
+    given legs.
+- Browser: `npm run e2e` passes 30/30 on a GTX 1080 (hardware). This
+  includes `tests/e2e/anatomy.spec.ts` with the pose preview test.
+  `tests/visual/anatomy.spec.ts` captures evidence to `test-results/evidence/`:
+  angles, Volumes, Exploded, Joints, the hidden-contour overlay and each pose.
+  It was reviewed by eye; there is no pixel diff.
 
 ## Known issues / limits
 - Real drawings: 13 of 24 held-out whole animals build anatomically. The rest
@@ -91,12 +110,18 @@ blocked in this execution environment).
   - outlines still open after bridging;
   - legs drawn merged together;
   - very sketchy horses.
-- Speed: anatomy analysis takes ~33 ms median. Animal `reconstruct()` takes
-  ~183 ms median and 789 ms at most on an i7-6700K (`anatomy:build-probe`).
-  Not yet measured on an N100.
+- Speed (`anatomy:build-probe`, i7-6700K):
+  - median 200 ms over all 57 probe drawings, 902 ms at most (the first item
+    includes warm-up);
+  - drawings that build as animals: median 361 ms, against about 180 ms for
+    the one-body build;
+  - not yet measured on an N100.
+- A front-view head meets the torso with a visible crease and a faint seam.
+  This is intended: they are two volumes. The collar widens only well inside
+  the silhouette.
 - Legs drawn as single pen lines stay pen-line thin (faithful to the drawing).
-- Near/far depth offsets shear the body slightly at leg joins.
-- Total volume and mass count where hidden far legs overlap the body.
+- Parts overlap at local joints; aggregate volume/mass/COM/inertia are
+  unavailable to avoid double-counting (individual closed parts are measured).
 - Hidden far legs are copies of the near legs. GLB export does not carry the
   skin yet (engine data does).
 - Front-view quadrupeds get only the legs that were drawn.
@@ -107,13 +132,13 @@ blocked in this execution environment).
 
 ## Next steps
 1. Measure animal reconstruction on a real N100 Chromebook. If it is slow,
-   optimise the per-part distance transforms and the second rasterization for
-   bridging.
+   optimise the per-part fields and `joints.ts` collar queries (both run
+   per part / per vertex), and the second rasterization for bridging.
 2. Raise the real-drawing score: legs merged in the drawing, and outlines that
    stay open. Use `npm run anatomy:probe` and raise `BODY_FLOOR` in
    `tests/unit/anatomy-heldout.test.ts` as it improves.
-3. Procedural animation (walk, tail wag, head turn) driven by the skin
-   weights; GLB skin export. Optionally thicken single-line legs. Then, once
+3. Game-side procedural animation (walk cycle) from the rig. The lab pose
+   preview shows that the rig works. GLB skin export. Optionally thicken single-line legs. Then, once
    quadrupeds hold up, the next family templates (bird, fish).
 4. Extend semantic multipart reconstruction (fruit-top, root-top, cap-stalk,
    stacked-round today) to clustered volumes, handles and structural assemblies.
@@ -121,6 +146,11 @@ blocked in this execution environment).
 
 ## Codex / delegated work
 None in flight.
+- Independent volumes (2026-12-20): Codex chain 1f3d9fbc built the engine
+  slice and stopped PARTIAL on a usage limit (saved record, until 07:26Z
+  2026-12-20). Claude reviewed and accepted it, fixed completion, placement,
+  outlines and collars, and built the lab slice directly, as the user
+  instructed ("do yourself if codex runs out").
 - The analysis slice was implemented by Codex (chain a213b77d, accepted after
   review). Its correction round (f46d141a) stopped on a Codex usage limit
   (saved record, 2026-12-19).

@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VertexNormalsHelper } from 'three/addons/helpers/VertexNormalsHelper.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
-import type { ConversionResult } from '../engine';
+import type { AnatomyPart, ConversionResult } from '../engine';
 import { buildObject, disposeObject, type BuiltObject } from '../adapters/three';
 import { PART_COLORS } from './partColors';
 
-export type DisplayMode = 'texture' | 'solid' | 'wireframe' | 'collision' | 'parts' | 'joints' | 'exploded';
+export type DisplayMode = 'texture' | 'solid' | 'wireframe' | 'collision' | 'parts' | 'joints' | 'exploded' | 'volumes';
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso';
 
 export interface ViewportStats { fps: number; drawCalls: number; triangles: number; geometries: number; textures: number; renderer: string }
@@ -34,6 +34,8 @@ export class Viewport {
   private axes: THREE.AxesHelper;
   private comMarker: THREE.Group;
   private mode: DisplayMode = 'texture';
+  private pose: PoseName = 'rest';
+  private poseStart = 0;
   private showNormals = false;
   private showCom = true;
   private comAvailable = false;
@@ -116,6 +118,7 @@ export class Viewport {
 
   private tick(): void {
     this.controls.update();
+    if (this.pose !== 'rest') this.applyPose((performance.now() - this.poseStart) / 1000);
     this.renderer.render(this.scene, this.camera);
     this.frames++;
     const now = performance.now();
@@ -223,6 +226,79 @@ export class Viewport {
   get object(): THREE.Group | null { return this.built?.group ?? null; }
 
   setMode(mode: DisplayMode): void { this.mode = mode; this.applyMode(); }
+
+  /** Pose preview of an anatomical result: animates the rig (within joint limits) by CPU skinning. */
+  setPose(pose: PoseName): void {
+    this.pose = this.result?.anatomy ? pose : 'rest';
+    this.poseStart = performance.now();
+    if (this.pose === 'rest') this.restorePose();
+  }
+  get currentPose(): PoseName { return this.pose; }
+
+  private restorePose(): void {
+    for (const mesh of this.built?.meshes ?? []) {
+      const rest = mesh.userData.poseRest as { pos: Float32Array; nrm: Float32Array } | undefined;
+      if (!rest) continue;
+      const geo = mesh.geometry;
+      (geo.getAttribute('position').array as Float32Array).set(rest.pos);
+      (geo.getAttribute('normal').array as Float32Array).set(rest.nrm);
+      geo.getAttribute('position').needsUpdate = true; geo.getAttribute('normal').needsUpdate = true;
+      geo.computeBoundingSphere();
+      delete mesh.userData.poseRest;
+    }
+  }
+
+  /** Linear-blend skinning: bone matrices compose parent to child, each a rotation about its rest pivot. */
+  private applyPose(t: number): void {
+    const a = this.result?.anatomy, b = this.built;
+    if (!a || !b) return;
+    const parts = a.parts, index = new Map(parts.map((p, i) => [p.id, i]));
+    const mats: (THREE.Matrix4 | undefined)[] = new Array(parts.length);
+    const rots: (THREE.Quaternion | undefined)[] = new Array(parts.length);
+    const legOrder = parts.filter((p) => p.role === 'leg').map((p) => p.id);
+    const boneOf = (i: number, depth = 0): void => {
+      if (mats[i] || depth > parts.length) return;
+      const p = parts[i];
+      const local = poseRotation(p, this.pose, t, legOrder.indexOf(p.id));
+      const pv = new THREE.Vector3(...p.pivot);
+      const m = new THREE.Matrix4().makeTranslation(pv.x, pv.y, pv.z)
+        .multiply(new THREE.Matrix4().makeRotationFromQuaternion(local))
+        .multiply(new THREE.Matrix4().makeTranslation(-pv.x, -pv.y, -pv.z));
+      const pi = p.parent ? index.get(p.parent) : undefined;
+      if (pi !== undefined) { boneOf(pi, depth + 1); mats[i] = mats[pi]!.clone().multiply(m); rots[i] = rots[pi]!.clone().multiply(local); }
+      else { mats[i] = m; rots[i] = local; }
+    };
+    for (let i = 0; i < parts.length; i++) boneOf(i);
+    const skins = new Map((this.result?.parts ?? []).filter((p) => p.skin).map((p) => [p.id, p.skin!]));
+    const v = new THREE.Vector3(), n = new THREE.Vector3(), acc = new THREE.Vector3(), accN = new THREE.Vector3();
+    for (const mesh of b.meshes) {
+      const skin = skins.get(mesh.name);
+      if (!skin) continue;
+      const geo = mesh.geometry;
+      const pos = geo.getAttribute('position').array as Float32Array, nrm = geo.getAttribute('normal').array as Float32Array;
+      const rest = (mesh.userData.poseRest ??= { pos: pos.slice(), nrm: nrm.slice() }) as { pos: Float32Array; nrm: Float32Array };
+      const count = pos.length / 3;
+      for (let k = 0; k < count; k++) {
+        acc.set(0, 0, 0); accN.set(0, 0, 0);
+        for (let s = 0; s < 4; s++) {
+          const w = skin.weights[k * 4 + s];
+          if (!w) continue;
+          const j = skin.joints[k * 4 + s];
+          const m = mats[j], r = rots[j];
+          if (!m || !r) continue;
+          v.set(rest.pos[3 * k], rest.pos[3 * k + 1], rest.pos[3 * k + 2]).applyMatrix4(m);
+          acc.addScaledVector(v, w);
+          n.set(rest.nrm[3 * k], rest.nrm[3 * k + 1], rest.nrm[3 * k + 2]).applyQuaternion(r);
+          accN.addScaledVector(n, w);
+        }
+        pos[3 * k] = acc.x; pos[3 * k + 1] = acc.y; pos[3 * k + 2] = acc.z;
+        accN.normalize();
+        nrm[3 * k] = accN.x; nrm[3 * k + 1] = accN.y; nrm[3 * k + 2] = accN.z;
+      }
+      geo.getAttribute('position').needsUpdate = true; geo.getAttribute('normal').needsUpdate = true;
+      geo.computeBoundingSphere();
+    }
+  }
   setNormals(on: boolean): void { this.showNormals = on; this.applyMode(); }
   setBounds(on: boolean): void { this.showBounds = on; this.applyMode(); }
   setCom(on: boolean): void { this.showCom = on; this.comMarker.visible = on && this.comAvailable && !!this.built; }
@@ -269,6 +345,17 @@ export class Viewport {
     }
     if (!a) return;
     const byMesh = new Map(a.parts.map((p, i) => [p.meshPartId, { p, i }]));
+    if (this.mode === 'volumes') {
+      // Each independent volume on its own, see-through, so completed (hidden) contours show whole.
+      for (const mesh of b.meshes) {
+        const e = byMesh.get(mesh.name);
+        if (!e) continue;
+        if (!mesh.userData.restMaterial) mesh.userData.restMaterial = mesh.material;
+        const key = 1000 + e.i;
+        mesh.material = this.partMats[key] ?? (this.partMats[key] = new THREE.MeshStandardMaterial({
+          color: PART_COLORS[e.i % PART_COLORS.length], roughness: 0.6, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }));
+      }
+    }
     if (this.mode === 'parts' || this.mode === 'exploded') {
       const root = a.parts.find((p) => p.parent === null);
       const span = Math.max(this.size.x, this.size.y, this.size.z);
@@ -283,23 +370,28 @@ export class Viewport {
       const skinned = new Map((this.result?.parts ?? []).filter((p) => p.skin).map((p) => [p.id, p.skin!]));
       for (const mesh of b.meshes) {
         const skin = skinned.get(mesh.name);
+        // v5: a part's own volume (its skin spans only itself and, in the joint collar, its parent)
+        // explodes rigidly; a v4 continuous body (many bones) explodes per vertex.
+        const own = byMesh.get(mesh.name);
+        if (skin && own && this.mode === 'exploded' && boneCount(skin) <= 2) mesh.position.copy(offset[own.i]);
         if (skin) {
-          // One continuous body: colour each vertex by its weights; explode by moving vertices.
+          // Colour each vertex by its weights (collars show as a gradient to the parent's colour).
           if (!mesh.userData.restMaterial) mesh.userData.restMaterial = mesh.material;
           const geo = mesh.geometry, n = geo.getAttribute('position').count;
           const colours = new Float32Array(n * 3), c = new THREE.Color();
           const pos = geo.getAttribute('position').array as Float32Array;
-          if (this.mode === 'exploded' && !mesh.userData.restPositions) mesh.userData.restPositions = pos.slice();
+          const perVertex = this.mode === 'exploded' && !(own && boneCount(skin) <= 2);
+          if (perVertex && !mesh.userData.restPositions) mesh.userData.restPositions = pos.slice();
           for (let v = 0; v < n; v++) for (let k = 0; k < 4; k++) {
             const w = skin.weights[v * 4 + k];
             if (!w) continue;
             const j = skin.joints[v * 4 + k];
             c.set(PART_COLORS[j % PART_COLORS.length]);
             colours[3 * v] += c.r * w; colours[3 * v + 1] += c.g * w; colours[3 * v + 2] += c.b * w;
-            if (this.mode === 'exploded') { const o = offset[j]; pos[3 * v] += o.x * w; pos[3 * v + 1] += o.y * w; pos[3 * v + 2] += o.z * w; }
+            if (perVertex) { const o = offset[j]; pos[3 * v] += o.x * w; pos[3 * v + 1] += o.y * w; pos[3 * v + 2] += o.z * w; }
           }
           geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-          if (this.mode === 'exploded') { geo.getAttribute('position').needsUpdate = true; geo.computeBoundingSphere(); }
+          if (perVertex) { geo.getAttribute('position').needsUpdate = true; geo.computeBoundingSphere(); }
           mesh.material = this.skinMat ?? (this.skinMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }));
           continue;
         }
@@ -318,6 +410,13 @@ export class Viewport {
         const m = new THREE.Mesh(dot, new THREE.MeshBasicMaterial({ color: p.source === 'inferred' ? 0xb388ff : 0xff6d00, depthTest: false }));
         m.position.copy(at); m.renderOrder = 12;
         this.helpers.add(m);
+        if (p.blendRadius && p.blendRadius > 0) {
+          // The joint's local blend (flare collar) region.
+          const s = new THREE.Mesh(new THREE.SphereGeometry(p.blendRadius, 20, 12),
+            new THREE.MeshBasicMaterial({ color: 0xffc400, transparent: true, opacity: 0.28, depthTest: false, depthWrite: false }));
+          s.position.copy(at); s.renderOrder = 10;
+          this.helpers.add(s);
+        }
         const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(...p.rotation));
         const bone = new THREE.Line(new THREE.BufferGeometry().setFromPoints([at, at.clone().addScaledVector(dir, p.length)]),
           new THREE.LineBasicMaterial({ color: 0x00bcd4, depthTest: false }));
@@ -448,4 +547,35 @@ function textSprite(text: string): THREE.Sprite {
   sp.scale.set(1, 96 / 512, 1);
   sp.renderOrder = 12;
   return sp;
+}
+
+/** Distinct bones a skin uses: 1–2 for a v5 part volume (own + parent in its collar), many for a v4 body. */
+function boneCount(skin: { joints: Uint16Array; weights: Float32Array }): number {
+  const seen = new Set<number>();
+  for (let i = 0; i < skin.weights.length; i++) if (skin.weights[i] > 0) seen.add(skin.joints[i]);
+  return seen.size;
+}
+
+export type PoseName = 'rest' | 'head' | 'tail' | 'legs' | 'ears' | 'play';
+
+/**
+ * Local rotation of one rig part at time t (seconds) for a pose, within its joint limits.
+ * Ball joints (head, tail) turn about the world vertical through the pivot (a head turn, a wag);
+ * hinges use their own axis in the part's rest frame.
+ */
+function poseRotation(p: AnatomyPart, pose: PoseName, t: number, legIndex: number): THREE.Quaternion {
+  const q = new THREE.Quaternion();
+  const j = p.joint;
+  const wants = pose === 'play' || (pose === 'head' && (p.role === 'head' || p.role === 'neck')) || (pose === 'tail' && p.role === 'tail')
+    || (pose === 'legs' && p.role === 'leg') || (pose === 'ears' && p.role === 'ear');
+  if (!wants || j.kind === 'fixed') return q;
+  const rate = p.role === 'tail' ? 5 : p.role === 'ear' ? 7 : p.role === 'leg' ? 4 : 1.6;
+  const s = Math.sin(t * rate + (p.role === 'leg' ? (legIndex % 2 ? Math.PI : 0) + (p.id.includes('-far') ? Math.PI / 2 : 0) : 0));
+  if (j.kind === 'ball') {
+    const deg = j.swingDeg * 0.9 * s;
+    return q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(deg));
+  }
+  const axis = new THREE.Vector3(...j.axis).applyQuaternion(new THREE.Quaternion(...p.rotation)).normalize();
+  const mid = (j.minDeg + j.maxDeg) / 2, half = (j.maxDeg - j.minDeg) / 2;
+  return q.setFromAxisAngle(axis, THREE.MathUtils.degToRad(mid + half * 0.9 * s));
 }

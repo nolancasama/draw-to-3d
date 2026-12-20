@@ -10,7 +10,7 @@ import { buildDebug, renderResults, updateDebug } from './lab/infoPanels';
 import { cornerColor, decodeAssets, decodeDataUrl, download, makeAssetRef, opaqueCorners, rasterToDataUrl, readFileDataUrl } from './lab/io';
 import { methodName, renderSettings, updateObjectPanel, type ObjectHooks } from './lab/settingsPanel';
 import { History, LabState, hexToRgba, rgbaToHex, type Tool } from './lab/state';
-import { Viewport, type DisplayMode, type ViewName } from './lab/viewport';
+import { Viewport, type DisplayMode, type PoseName, type ViewName } from './lab/viewport';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 
@@ -86,6 +86,7 @@ function recognizeNow(): Recognition | null {
 function applyResult(r: ConversionResult): void {
   state.result = r;
   viewport.setResult(r);
+  syncPoseControls();
   const msgBox = $('#viewport-message');
   if (!r.ok) {
     const e = r.diagnostics.messages.find((m) => m.severity === 'error');
@@ -224,11 +225,13 @@ function buildViewToolbar(): void {
   const host = $('#view-toolbar');
   const views: [ViewName, string][] = [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['iso', 'Reset']];
   const modes: [DisplayMode, string][] = [['texture', 'Texture'], ['solid', 'Solid'], ['wireframe', 'Wire'], ['collision', 'Collision'],
-    ['parts', 'Parts'], ['joints', 'Joints'], ['exploded', 'Exploded']];
+    ['parts', 'Parts'], ['volumes', 'Volumes'], ['joints', 'Joints'], ['exploded', 'Exploded']];
+  const poses: [PoseName, string, string][] = [['rest', 'Rest', 'rest'], ['head', 'Head turn', 'head'], ['tail', 'Tail wag', 'tail'], ['legs', 'Leg swing', 'legs'], ['ears', 'Ear flick', 'ears'], ['play', '▶ All', 'play']];
   host.innerHTML = `
     <div class="seg" data-testid="projection"><button data-proj="perspective" aria-pressed="true">Persp</button><button data-proj="orthographic" aria-pressed="false">Ortho</button></div>
     <div class="seg">${views.map(([v, t]) => `<button data-view="${v}" data-testid="view-${v}">${t}</button>`).join('')}</div>
     <div class="seg" data-testid="display-mode">${modes.map(([m, t]) => `<button data-mode="${m}" data-testid="mode-${m}" aria-pressed="${m === 'texture'}">${t}</button>`).join('')}</div>
+    <div class="seg" data-testid="pose-controls" hidden title="Pose preview: animates the rig within its joint limits">${poses.map(([p, t, id]) => `<button data-pose="${p}" data-testid="pose-${id}" aria-pressed="${p === 'rest'}">${t}</button>`).join('')}</div>
     <label class="check"><input type="checkbox" data-vt="com" checked> COM</label>
     <label class="check"><input type="checkbox" data-vt="grid" checked> Grid</label>
     <label class="check" title="Light">☀<input type="range" min="0.2" max="2" step="0.1" value="1" data-vt="light"></label>`;
@@ -248,9 +251,22 @@ function buildViewToolbar(): void {
     viewport.setMode(b.dataset.mode as DisplayMode);
     host.querySelectorAll('[data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   }));
+  host.querySelectorAll<HTMLButtonElement>('[data-pose]').forEach((b) => b.addEventListener('click', () => {
+    viewport.setPose(b.dataset.pose as PoseName);
+    host.querySelectorAll('[data-pose]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  }));
   host.querySelector<HTMLInputElement>('[data-vt=com]')!.addEventListener('change', (e) => viewport.setCom((e.target as HTMLInputElement).checked));
   host.querySelector<HTMLInputElement>('[data-vt=grid]')!.addEventListener('change', (e) => viewport.setGrid((e.target as HTMLInputElement).checked));
   host.querySelector<HTMLInputElement>('[data-vt=light]')!.addEventListener('input', (e) => viewport.setLight(Number((e.target as HTMLInputElement).value)));
+}
+
+/** Pose buttons only for anatomical results; a new result starts at rest. */
+function syncPoseControls(): void {
+  const seg = document.querySelector<HTMLElement>('[data-testid=pose-controls]');
+  if (!seg) return;
+  seg.hidden = !state.result?.anatomy;
+  viewport.setPose('rest');
+  seg.querySelectorAll('[data-pose]').forEach((x) => x.setAttribute('aria-pressed', String((x as HTMLElement).dataset.pose === 'rest')));
 }
 
 viewport.onStats = (s) => {
@@ -410,6 +426,7 @@ async function importImage(file: File): Promise<void> {
 }
 
 async function doExportGLB(): Promise<number> {
+  syncPoseControls(); // the viewport shares vertex arrays with the result: export the rest pose
   const obj = viewport.object;
   if (!obj || !state.result?.ok) { toast('Convert the drawing first.'); return 0; }
   const buf = await exportGLB(obj);
@@ -418,6 +435,7 @@ async function doExportGLB(): Promise<number> {
 }
 
 function doExportEngine(): string {
+  syncPoseControls();
   if (!state.result?.ok) { toast('Convert the drawing first.'); return ''; }
   const json = JSON.stringify(toEngineData(state.result));
   download('drawing.engine.json', json, 'application/json');

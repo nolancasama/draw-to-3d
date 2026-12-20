@@ -1,15 +1,10 @@
-// AnatomyLayout + one continuous inflated body -> skinned body mesh, inferred far legs and the rig
-// (AnatomyInfo). The body is built by convert() from the drawn outline with the thickness field
-// (thickness.ts) as its depth, so its silhouette is the drawing and its parts flow into each other.
-// The parts live on as skinning weights: every body vertex bends with the parts it lies in, blended
-// across each join. Only legs a side view hides are separate meshes, placed behind the body.
+// Independent closed volumes assembled from the fixed 2D anatomy layout.
 import { computeProperties } from '../mesh/properties';
 import { validateMesh } from '../mesh/validate';
-import { labelComponents, squaredDistance } from '../pipeline/mask';
-import { traceRings } from '../pipeline/contours';
+import { squaredDistance } from '../pipeline/mask';
 import { inflateMethod } from '../methods/heightfield';
 import { worldX, worldY } from '../methods/shared';
-import type { ComponentShape, PartGeometry, WorldFrame } from '../methods/types';
+import type { WorldFrame } from '../methods/types';
 import { defaultMethodSettings } from '../settings';
 import type {
   AnatomyInfo, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
@@ -17,13 +12,12 @@ import type {
 } from '../types';
 import type { AnatomyLayout, LayoutPart } from './layout';
 import type { ThicknessField } from './thickness';
+import { buildPartVolume, type PartVolume } from './volumes';
+import { createJointSurface } from './joints';
 
-/** Near/far limbs sit this share of the parent's local half-depth off the centre plane (clamped to fit). */
 export const LIMB_DEPTH_SHARE = 0.5;
-/** Influences kept per vertex. */
 const MAX_INFLUENCES = 4;
 
-/** Rest-pose joint limits by role (see DESIGN_DECISIONS 2026-12-19). */
 export function jointFor(role: AnatomyRole, front: boolean): JointConstraint {
   switch (role) {
     case 'head': return { kind: 'ball', swingDeg: 40, twistDeg: 30 };
@@ -34,20 +28,14 @@ export function jointFor(role: AnatomyRole, front: boolean): JointConstraint {
     default: return { kind: 'fixed' };
   }
 }
-
 export interface AnatomyBuildOptions {
   inferHiddenLegs: boolean;
-  /** The continuous body: convert() of the drawing with `field.heightAt`, already re-centred. */
-  body: MeshPart;
-  /** convert()'s frame and re-centring shift for that body. */
   frame: WorldFrame;
   dx: number;
   dy: number;
-  field: ThicknessField;
-  /** The drawing texture (inferred far legs sample it like the body). */
   texture: RasterImage | null;
+  debug?: boolean;
 }
-
 export interface AnatomyBuild {
   parts: MeshPart[];
   collision: CollisionShape[];
@@ -55,231 +43,140 @@ export interface AnatomyBuild {
   notes: Diagnostic[];
   triangles: number;
 }
-
-/** Pixels of one debug region (1-based index), optionally grown into its parent by `grow` analysis px. */
-function regionMask(layout: AnatomyLayout, self: number, parent: number, grow: number): Uint8Array {
-  const L = layout.debug.labels, N = L.data.length, m = new Uint8Array(N);
-  for (let i = 0; i < N; i++) if (L.data[i] === self) m[i] = 1;
-  if (parent && grow > 0) {
-    // Distance from each pixel to the part itself (not to its background, which would take in the
-    // whole parent: a head that contains the torso, ears wrapped round the head).
-    const d = squaredDistance(m, L.width, L.height), g2 = grow * grow;
-    for (let i = 0; i < N; i++) if (!m[i] && L.data[i] === parent && d[i] <= g2) m[i] = 1;
-  }
-  return m;
-}
-
-function ringsOf(mask: Uint8Array, W: number, H: number, scale: number): Float64Array[] {
-  const cc = labelComponents({ width: W, height: H, data: mask }, 1, true);
-  if (!cc.count) return [];
-  let best = 1;
-  for (let id = 2; id <= cc.count; id++) if (cc.area[id] > cc.area[best]) best = id;
-  const only = new Uint8Array(mask.length);
-  for (let i = 0; i < mask.length; i++) only[i] = cc.label[i] === best ? 1 : 0;
-  const one = labelComponents({ width: W, height: H, data: only }, 1, true);
-  const rings = traceRings(Float32Array.from(only), { width: W, height: H, data: only }, null, 0.5, one.label, scale);
-  const outer = rings.filter((r) => !r.isHole).sort((a, b) => b.area - a.area)[0];
-  return outer ? [outer.points, ...rings.filter((r) => r.isHole && r.component === outer.component).map((r) => r.points)] : [];
-}
-
-/** Largest inscribed radius of a region, analysis px. */
-function inscribed(mask: Uint8Array, W: number, H: number): number {
-  const bg = new Uint8Array(mask.length);
-  for (let i = 0; i < mask.length; i++) bg[i] = mask[i] ? 0 : 1;
-  const d = squaredDistance(bg, W, H);
-  let m = 0;
-  for (let i = 0; i < mask.length; i++) if (mask[i] && d[i] > m) m = d[i];
-  return Math.sqrt(m);
-}
-
-/** Unit quaternion [x,y,z,w] whose local +Y is `axis` and local +Z is world +Z made orthogonal. */
 function restRotation(ax: number, ay: number): [number, number, number, number] {
-  // Columns: X = Y × Z, Y = axis, Z = +Z (axis lies in the xy plane, so it is already orthogonal).
-  const len = Math.hypot(ax, ay) || 1, yx = ax / len, yy = ay / len;
-  const m00 = yy, m01 = yx, m10 = -yx, m11 = yy; // X = (yy, -yx, 0), Y = (yx, yy, 0), Z = (0,0,1)
-  const trace = m00 + m11 + 1;
-  const w = Math.sqrt(Math.max(0, 1 + trace)) / 2;
-  const z = (m10 - m01) / (4 * w || 1);
-  return [0, 0, z, w];
-}
-
-/** Largest |z| of a mesh's vertices within `r` metres of (x, y): the local half-depth. */
-function halfDepthAt(p: Float32Array, x: number, y: number, r: number): number {
-  let m = 0;
-  for (let i = 0; i < p.length; i += 3) {
-    if ((p[i] - x) ** 2 + (p[i + 1] - y) ** 2 <= r * r && Math.abs(p[i + 2]) > m) m = Math.abs(p[i + 2]);
-  }
-  return m;
-}
-
-/** Recomputes smooth vertex normals (area-weighted) after vertices moved. */
-function recomputeNormals(pos: Float32Array, idx: Uint32Array, out: Float32Array): void {
-  out.fill(0);
-  for (let t = 0; t < idx.length; t += 3) {
-    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
-    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
-    const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    for (const k of [a, b, c]) { out[k] += nx; out[k + 1] += ny; out[k + 2] += nz; }
-  }
-  for (let i = 0; i < out.length; i += 3) {
-    const l = Math.hypot(out[i], out[i + 1], out[i + 2]) || 1;
-    out[i] /= l; out[i + 1] /= l; out[i + 2] /= l;
-  }
+  const a = Math.atan2(-ax, ay) / 2;
+  return [0, 0, Math.sin(a), Math.cos(a)];
 }
 
 export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings, opts: AnatomyBuildOptions): AnatomyBuild | string {
-  const L = layout.debug.labels, W = L.width, H = L.height;
-  const { frame, dx, dy, field } = opts, mpp = frame.metersPerPixel, scale = field.scale;
-  const notes: Diagnostic[] = [];
   const root = layout.parts.find((p) => p.parent === null);
   if (!root) return 'The layout has no root part.';
+  const { frame, dx, dy } = opts, mpp = frame.metersPerPixel, scale = layout.boundaryInk.scale;
   const front = layout.view === 'front';
-  // Document px -> final world (convert()'s mapping, then its re-centring shift).
   const world = (x: number, y: number, z: number): Vec3 => [worldX(frame, x) - dx, worldY(frame, y) - dy, z];
-  const toDoc = (wx: number, wy: number): [number, number] => [(wx + dx) / mpp + frame.originX, frame.originY - (wy + dy) / mpp];
-
-  // Rig order: root first, then layout order (parents before children). Region index -> rig index.
-  const order = [root, ...layout.parts.filter((p) => p !== root)];
-  const rigIndex = new Map(order.map((p, i) => [p.id, i]));
-  const regionToRig = new Int32Array(layout.debug.regions.length + 1).fill(0);
-  layout.debug.regions.forEach((r, i) => { regionToRig[i + 1] = r.partId && rigIndex.has(r.partId) ? rigIndex.get(r.partId)! : 0; });
-
-  // ── Skin weights: a Gaussian-weighted vote of the regions around each vertex, so a vertex near a
-  // join bends partly with each side.
-  const body = opts.body;
-  const nV = body.positions.length / 3;
-  const joints = new Uint16Array(nV * MAX_INFLUENCES), weights = new Float32Array(nV * MAX_INFLUENCES);
-  const bw = Math.max(1.5, field.blend * 0.6), S = 3; // 7×7 samples over ±bw analysis px
-  const acc = new Float64Array(order.length);
-  for (let v = 0; v < nV; v++) {
-    const [x, y] = toDoc(body.positions[3 * v], body.positions[3 * v + 1]);
-    const ax = x / scale, ay = y / scale;
-    acc.fill(0);
-    for (let j = -S; j <= S; j++) for (let i = -S; i <= S; i++) {
-      const sx = Math.min(W - 1, Math.max(0, Math.floor(ax + (i / S) * bw))), sy = Math.min(H - 1, Math.max(0, Math.floor(ay + (j / S) * bw)));
-      const reg = field.nearest[sy * W + sx];
-      if (!reg) continue;
-      acc[regionToRig[reg]] += Math.exp(-2 * ((i * i + j * j) / (S * S)));
-    }
-    const best: number[] = [];
-    for (let k = 0; k < acc.length; k++) if (acc[k] > 0) best.push(k);
-    best.sort((a, b) => acc[b] - acc[a] || a - b);
-    const top = best.slice(0, MAX_INFLUENCES);
-    const sum = top.reduce((s, k) => s + acc[k], 0);
-    if (!top.length || sum <= 0) { joints[v * MAX_INFLUENCES] = 0; weights[v * MAX_INFLUENCES] = 1; continue; }
-    top.forEach((k, n) => { joints[v * MAX_INFLUENCES + n] = k; weights[v * MAX_INFLUENCES + n] = acc[k] / sum; });
+  const pending = layout.parts.filter((p) => p !== root), order = [root];
+  while (pending.length) {
+    const next = pending.findIndex((p) => order.some((q) => q.id === p.parent));
+    if (next < 0) return 'The part hierarchy has a missing or cyclic parent.';
+    order.push(pending.splice(next, 1)[0]);
   }
-
-  // ── Depth placement. Side view: near limbs (and ears) toward the viewer, far ones away; front view:
-  // legs forward. Each part's offset moves its vertices by their weight, so joins shear smoothly.
-  const shift = new Float64Array(order.length);
-  const pivotWorld = (lp: LayoutPart) => world(lp.pivot[0], lp.pivot[1], 0);
-  const reach = Math.max(field.rootRadius * 0.6, 4) * scale * mpp;
-  const ownHalf = (lp: LayoutPart) => {
-    // A limb's own half-depth: its role depth × its drawn half-width (median along its centre line).
-    const w = lp.widths && lp.widths.length ? [...lp.widths].sort((a, b) => a - b)[lp.widths.length >> 1] / 2 : 0;
-    return w * mpp;
-  };
+  const entries: { lp: LayoutPart; source: 'drawn' | 'inferred'; volume: PartVolume; z: number }[] = [];
   for (const lp of order) {
-    if (lp.role !== 'leg' && lp.role !== 'ear') continue;
-    const near = /-near$/.test(lp.id), far = /-far$/.test(lp.id);
-    if (!front && !near && !far) continue;
-    if (front && lp.role !== 'leg') continue;
-    const [px, py] = pivotWorld(lp);
-    const parentHalf = halfDepthAt(body.positions, px, py, reach);
-    const room = Math.max(0, parentHalf - ownHalf(lp) * 0.6);
-    const z = Math.min(room, LIMB_DEPTH_SHARE * parentHalf);
-    shift[rigIndex.get(lp.id)!] = front ? z : (near ? z : -z);
+    const volume = buildPartVolume(layout, lp, mpp);
+    if (typeof volume === 'string') return volume;
+    entries.push({ lp, source: 'drawn', volume, z: 0 });
   }
-  const positions = body.positions;
-  if (shift.some((s) => s !== 0)) {
-    for (let v = 0; v < nV; v++) {
-      let dz = 0;
-      for (let n = 0; n < MAX_INFLUENCES; n++) dz += weights[v * MAX_INFLUENCES + n] * shift[joints[v * MAX_INFLUENCES + n]];
-      positions[3 * v + 2] += dz;
+  const inferred: string[] = [];
+  if (opts.inferHiddenLegs && layout.hiddenLegsLikely && !front && !order.some((p) => p.role === 'leg' && /-far$/.test(p.id))) {
+    for (const e of [...entries]) if (e.lp.role === 'leg' && /-near$/.test(e.lp.id))
+      entries.push({ lp: { ...e.lp, id: e.lp.id.replace(/-near$/, '-far') }, source: 'inferred', volume: e.volume, z: 0 });
+    const n = entries.length - order.length;
+    if (n) inferred.push(`The far-side legs were not drawn; ${n} were added behind the drawn legs, as mirror copies.`);
+  }
+  const index = new Map(entries.map((e, i) => [e.lp.id, i]));
+  const meshes: MeshPart[] = [], rig: AnatomyPart[] = [], collision: CollisionShape[] = [], notes: Diagnostic[] = [];
+  const surfaces = new Map<number, ReturnType<typeof createJointSurface>>();
+  const base = defaultMethodSettings('inflate') as InflateSettings;
+  const method: InflateSettings = { ...base, ...(settings.method.method === 'inflate' ? settings.method : {}), resolution: 14 };
+  if (opts.debug) { layout.debug.volumes = []; layout.debug.joints = []; }
+  let triangles = 0;
+  for (let j = 0; j < entries.length; j++) {
+    const e = entries[j], { lp, volume } = e;
+    const parentIndex = lp.parent ? index.get(lp.parent) : undefined;
+    const parent = parentIndex === undefined ? undefined : entries[parentIndex];
+    e.z = parent?.z ?? 0;
+    if (parent) {
+      // A global torso depth can float an ear or foot beyond the parent's thin local surface.
+      // Sample the actual overlap near the pivot and use one rigid offset for the whole child.
+      let parentHalf = parent.volume.localHalfDepthAt(lp.pivot[0], lp.pivot[1]);
+      const reach = volume.inscribedRadius * scale * 0.5;
+      for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+        parentHalf = Math.max(parentHalf, parent.volume.localHalfDepthAt(lp.pivot[0] + sx * reach, lp.pivot[1] + sy * reach));
+      if (front && lp.role === 'head') e.z += 0.35 * parentHalf;
+      else if ((lp.role === 'leg' && (front || /-(near|far)$/.test(lp.id))) ||
+        (!front && lp.role === 'ear' && /-(near|far)$/.test(lp.id))) {
+        const room = Math.max(0, parentHalf - volume.halfDepth * 0.6);
+        const offset = Math.min(room, LIMB_DEPTH_SHARE * parentHalf);
+        e.z += /-far$/.test(lp.id) ? -offset : offset;
+      }
     }
-    recomputeNormals(positions, body.indices, body.normals);
-  }
-
-  const rho = settings.material.densityKgPerM3;
-  const meshes: MeshPart[] = [], collision: CollisionShape[] = [];
-  const bodyId = 'part-body';
-  const addMesh = (id: string, g: { positions: Float32Array; normals: Float32Array; uvs: Float32Array; indices: Uint32Array; groups: MeshPart['groups'] },
-    anatomyId: string, label: string, skin?: MeshPart['skin']) => {
+    const representative = opts.texture ? volume.representativeUV(opts.texture) : null;
+    const shape = { componentIndex: j, rings: volume.rings, capIndices: new Uint32Array(0) };
+    const g = inflateMethod.build(shape, method, {
+      frame, settings, drawingTexture: opts.texture ?? undefined, heightAt: volume.heightAt,
+      backUVAt: () => representative,
+      frontUVAt: (x, y) => volume.isDrawnAt(x, y) ? null : representative,
+    });
+    for (let i = 0; i < g.positions.length; i += 3) {
+      g.positions[i] -= dx; g.positions[i + 1] -= dy; g.positions[i + 2] += e.z;
+    }
+    triangles += g.indices.length / 3;
+    if (triangles > settings.limits.maxTriangles) return `The anatomical parts exceed the ${settings.limits.maxTriangles} triangle limit.`;
+    const joints = new Uint16Array(g.positions.length / 3 * MAX_INFLUENCES), weights = new Float32Array(joints.length);
+    const pivot = world(lp.pivot[0], lp.pivot[1], e.z);
+    const joint = parent ? jointFor(lp.role, front) : { kind: 'fixed' as const };
+    const blend = parent ? volume.blendRadius * scale * mpp : 0;
+    const maxAngle = joint.kind === 'ball' ? joint.swingDeg + joint.twistDeg :
+      joint.kind === 'hinge' ? Math.max(Math.abs(joint.minDeg), Math.abs(joint.maxDeg)) : 0;
+    let surface: ReturnType<typeof createJointSurface> | undefined;
+    if (parentIndex !== undefined) {
+      surface = surfaces.get(parentIndex);
+      if (!surface) { surface = createJointSurface(meshes[parentIndex]); surfaces.set(parentIndex, surface); }
+    }
+    for (let v = 0; v < g.positions.length / 3; v++) {
+      const x = (g.positions[v * 3] + dx) / mpp + frame.originX;
+      const y = frame.originY - (g.positions[v * 3 + 1] + dy) / mpp;
+      let parentWeight = parent ? volume.collarWeightAt(x, y) : 0;
+      if (parentWeight > 0 && surface && maxAngle > 0) {
+        const point: Vec3 = [g.positions[v * 3], g.positions[v * 3 + 1], g.positions[v * 3 + 2]];
+        const distance = surface(point, blend);
+        if (!Number.isFinite(distance)) parentWeight = 0;
+        else {
+          // Distance to a solid is 1-Lipschitz. Bound the own-bone displacement at every
+          // published joint limit so this collar stays within its blend radius of the parent.
+          const lever = Math.hypot(point[0] - pivot[0], point[1] - pivot[1], point[2] - pivot[2]);
+          const travel = 2 * lever * Math.sin(Math.min(180, maxAngle) * Math.PI / 360);
+          const ownLimit = travel > 1e-9 ? Math.max(0, (blend - distance) * 0.99 / travel) : 1;
+          parentWeight = Math.max(parentWeight, 1 - Math.min(1, ownLimit));
+        }
+      }
+      joints[v * 4] = j; weights[v * 4] = 1 - parentWeight;
+      if (parentWeight > 0) { joints[v * 4 + 1] = parentIndex!; weights[v * 4 + 1] = parentWeight; }
+    }
     const validation = validateMesh(g.positions, g.indices);
-    const solid = validation.closed && validation.manifold && validation.consistentWinding && validation.outwardOriented && validation.nonFiniteValues === 0;
-    if (!solid) notes.push({ severity: 'warning', code: 'MESH_NOT_CLOSED', message: `The ${label} is not a closed solid; its volume is not shown.` });
+    if (!(validation.closed && validation.manifold && validation.consistentWinding && validation.outwardOriented && validation.nonFiniteValues === 0))
+      return `The ${lp.id} volume could not be built as a closed outward-oriented solid.`;
+    const id = `part-${lp.id}`;
     meshes.push({
-      id, componentIndex: meshes.length, positions: g.positions, normals: g.normals, uvs: g.uvs, indices: g.indices, groups: g.groups,
-      validation, properties: computeProperties(g.positions, g.indices, rho, solid), anatomyId, ...(skin ? { skin } : {}),
+      ...g, id, componentIndex: j, anatomyId: lp.id, skin: { joints, weights }, validation,
+      properties: computeProperties(g.positions, g.indices, settings.material.densityKgPerM3, true),
     });
     collision.push({ kind: 'triangle-mesh', partId: id, convex: false });
-  };
-  addMesh(bodyId, body, root.id, 'body', { joints, weights });
-
-  // ── Hidden far legs: side view, legs drawn on the near side only. Each is the near leg's own region
-  // (grown into the body so its top is buried), inflated with the same depth field, placed behind.
-  const inferred: string[] = [];
-  const farParts: { lp: LayoutPart; id: string; meshId: string; z: number }[] = [];
-  if (opts.inferHiddenLegs && layout.hiddenLegsLikely && !front) {
-    const nearLegs = order.filter((p) => p.role === 'leg' && /-near$/.test(p.id));
-    const hasFar = order.some((p) => p.role === 'leg' && /-far$/.test(p.id));
-    if (nearLegs.length && !hasFar) {
-      const regionOf = new Map(layout.debug.regions.map((r, i) => [r.partId, i + 1]));
-      const baseInflate = defaultMethodSettings('inflate') as InflateSettings;
-      const back = { backFace: (settings.method as InflateSettings).backFace ?? baseInflate.backFace, backColor: (settings.method as InflateSettings).backColor ?? baseInflate.backColor };
-      for (const lp of nearLegs) {
-        const self = regionOf.get(lp.id) ?? 0, parent = lp.parent ? regionOf.get(lp.parent) ?? 0 : 0;
-        if (!self) continue;
-        const own = regionMask(layout, self, 0, 0);
-        const mask = regionMask(layout, self, parent, Math.max(2, inscribed(own, W, H) * 1.5));
-        const rings = ringsOf(mask, W, H, scale);
-        if (!rings.length) continue;
-        const shape: ComponentShape = { componentIndex: 0, rings, capIndices: new Uint32Array(0) };
-        // Its top is buried in the body, where the field has the body's depth: cap it at the leg's own,
-        // or it would bulge out behind the body.
-        const cap = 1.1 * (ownHalf(lp) || inscribed(own, W, H) * scale * mpp);
-        const g: PartGeometry = inflateMethod.build(shape, { ...baseInflate, ...back, resolution: 14 } as InflateSettings,
-          { frame, settings, drawingTexture: opts.texture ?? undefined, heightAt: (x, y, d) => Math.min(field.heightAt(x, y, d), cap) });
-        const z = -shift[rigIndex.get(lp.id)!] || -LIMB_DEPTH_SHARE * ownHalf(lp);
-        for (let i = 0; i < g.positions.length; i += 3) { g.positions[i] -= dx; g.positions[i + 1] -= dy; g.positions[i + 2] += z; }
-        const id = lp.id.replace(/-near$/, '-far'), meshId = `part-${id}`;
-        addMesh(meshId, g, id, id.replace(/-/g, ' '));
-        farParts.push({ lp, id, meshId, z });
-      }
-      if (farParts.length) inferred.push(`The far-side legs were not drawn; ${farParts.length === 1 ? 'one was' : `${farParts.length} were`} added behind the drawn ${farParts.length === 1 ? 'leg' : 'legs'}, as mirror copies.`);
+    let length = 0;
+    if (lp.centerline) for (let k = 2; k < lp.centerline.length; k += 2)
+      length += Math.hypot(lp.centerline[k] - lp.centerline[k - 2], lp.centerline[k + 1] - lp.centerline[k - 1]);
+    else for (let k = 0; k < lp.rings[0].length; k += 2)
+      length = Math.max(length, Math.hypot(lp.rings[0][k] - lp.pivot[0], lp.rings[0][k + 1] - lp.pivot[1]));
+    rig.push({
+      id: lp.id, role: lp.role, meshPartId: id, parent: lp.parent,
+      pivot,
+      attach: parent ? world(lp.pivot[0], lp.pivot[1], parent.z) : null,
+      rotation: restRotation(lp.axis[0], -lp.axis[1]), length: length * mpp,
+      joint, source: e.source,
+      method: 'inflate', confidence: lp.confidence * (e.source === 'inferred' ? 0.8 : 1),
+      blendRadius: blend,
+    });
+    if (opts.debug) {
+      layout.debug.volumes!.push({ partId: lp.id, mode: volume.mode, ring: Float32Array.from(volume.rings[0]), inferred: volume.inferred.slice() });
+      if (lp.parent) layout.debug.joints!.push({ partId: lp.id, parentId: lp.parent, pivot: [...lp.pivot], blendRadiusPx: volume.blendRadius * scale });
     }
   }
-  if (order.some((p) => p.role === 'leg')) inferred.push('Leg depth is placed inside the body\'s thickness; the drawing shows only their side.');
-  inferred.push('Depth is inferred from the drawn width of each part: round in cross-section, blending smoothly where parts join.');
-
-  // ── Rig.
-  const rig: AnatomyPart[] = [];
-  const partLength = (lp: LayoutPart) => {
-    let len = 0;
-    if (lp.centerline) for (let k = 2; k < lp.centerline.length; k += 2) len += Math.hypot(lp.centerline[k] - lp.centerline[k - 2], lp.centerline[k + 1] - lp.centerline[k - 1]);
-    else for (let k = 0; k < lp.rings[0].length; k += 2) len = Math.max(len, Math.hypot(lp.rings[0][k] - lp.pivot[0], lp.rings[0][k + 1] - lp.pivot[1]));
-    return len * mpp;
+  inferred.push('Each part has its own round depth from its drawn width; hidden contours and local joint collars are inferred.');
+  if (order.some((p) => p.role === 'leg')) inferred.push('Legs are placed within their parent volume with rigid near/far depth offsets.');
+  return {
+    parts: meshes, collision, notes, triangles,
+    anatomy: { family: layout.family, view: layout.view, status: layout.status, confidence: layout.confidence, parts: rig, inferred },
   };
-  const rigPart = (lp: LayoutPart, id: string, meshPartId: string, z: number, parentZ: number, source: 'drawn' | 'inferred'): AnatomyPart => ({
-    id, role: lp.role, meshPartId, parent: lp.parent, pivot: world(lp.pivot[0], lp.pivot[1], z),
-    attach: lp.parent ? world(lp.pivot[0], lp.pivot[1], parentZ) : null,
-    // Document y grows downward: the world axis is (ax, -ay).
-    rotation: restRotation(lp.axis[0], -lp.axis[1]), length: partLength(lp),
-    joint: lp.parent ? jointFor(lp.role, front) : { kind: 'fixed' },
-    source, method: 'inflate', confidence: source === 'inferred' ? lp.confidence * 0.8 : lp.confidence,
-  });
-  for (const lp of order) {
-    const z = shift[rigIndex.get(lp.id)!];
-    const pz = lp.parent ? shift[rigIndex.get(lp.parent) ?? 0] : 0;
-    rig.push(rigPart(lp, lp.id, bodyId, z, pz, 'drawn'));
-  }
-  for (const f of farParts) rig.push(rigPart(f.lp, f.id, f.meshId, f.z, f.lp.parent ? shift[rigIndex.get(f.lp.parent) ?? 0] : 0, 'inferred'));
-
-  const triangles = meshes.reduce((s, m) => s + m.indices.length / 3, 0);
-  const anatomy: AnatomyInfo = { family: layout.family, view: layout.view, status: layout.status, confidence: layout.confidence, parts: rig, inferred };
-  return { parts: meshes, collision, anatomy, notes, triangles };
 }
 
 /**

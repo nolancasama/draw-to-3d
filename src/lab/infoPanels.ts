@@ -112,6 +112,7 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
       <label class="check"><input type="checkbox" data-ov="simplified" data-testid="ov-simplified"> Simplified contours (blue = holes)</label><br>
       <label class="check"><input type="checkbox" data-ov="triangulation"> Cap triangulation</label><br>
       <label class="check"><input type="checkbox" data-ov="anatomy" data-testid="ov-anatomy"> Body parts (colour per part, white boxes = surface marks)</label>
+      <label class="check"><input type="checkbox" data-ov="volumes" data-testid="ov-volumes"> Hidden contours &amp; joints (dashed = inferred, yellow = blend region)</label>
     </div>
     <div class="section"><div class="section-head"><h4>Show in 3D</h4></div>
       <label class="check"><input type="checkbox" data-v3="normals"> Vertex normals</label><br>

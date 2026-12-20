@@ -313,7 +313,7 @@ function assemble(sm: Sampling, height: (d: number, x: number, y: number) => num
       const gl = Math.hypot(gx, gy);
       if (gl > 1e-9) { const shift = w - sm.dist[i] / 2; x += (gx / gl) * shift; y += (gy / gl) * shift; }
     }
-    return [texU(frame, x), texV(frame, y)] as const;
+    return ctx.frontUVAt?.(sm.pts[2 * i], sm.pts[2 * i + 1]) ?? [texU(frame, x), texV(frame, y)] as const;
   };
   for (let i = 0; i < N; i++) {
     const x = worldX(frame, sm.pts[2 * i]), y = worldY(frame, sm.pts[2 * i + 1]);

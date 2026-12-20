@@ -697,3 +697,39 @@ has to avoid:
   `anatomy:build-probe` on NolanPC. That is the first parts build's figure;
   the one-body build is 183 ms. Per-part fields are computed on each part's
   bounding box, not on the whole grid.
+
+**Implementation notes (2026-12-20).** Codex (chain 1f3d9fbc) built
+`volumes.ts`, `joints.ts`, the per-part builder and the tests. It then
+stopped on a usage limit. Claude finished the work as the user instructed and
+corrected the following:
+- **Completion runs only between major volumes.** A cap is added only across a
+  cut whose other side is a head, torso or neck. Before this, the torso was
+  "completed" into each leg and the tail, which used up the 35% budget, so
+  head and torso always fell back to extended mode.
+- **Tangent length of the hidden curve.** The length is the exact cubic fit of
+  a circular arc that turns by the angle between the two outline tangents:
+  |m| = chord · 2·tan(θ/4) / sin(θ/2). A flat cap gets 1 × chord, a half
+  circle 2 × chord.
+  - *Rejected:* a fixed 1.6 × chord plus an outward bias. On a round head it
+    doubled the hidden cap's area.
+- **The joint collar is outside the completion budget.** It is a fillet, not
+  a guessed contour.
+- **Smooth outlines.** Each part's outline is traced at the 0.5 level of its
+  mask after two 3×3 box blurs. This gives a sub-pixel outline at the same
+  place. A pixel staircase showed as facets on large heads.
+- **Placement.** The assembled animal is re-placed as a whole: lowest point on
+  y = 0, centred in x and z. The rig moves with it. Depth offsets had moved
+  the bounds away from the gallery's placement convention.
+- **Lab.**
+  - A "Volumes" mode shows each part see-through in its own colour.
+  - The Joints view draws each joint's blend sphere.
+  - Exploded moves v5 part meshes rigidly and keeps per-vertex movement only
+    for a v4 body.
+  - A "Hidden contours & joints" overlay draws inferred segments dashed and
+    the blend radii in yellow.
+  - The pose preview offers head turn, tail wag, leg swing, ear flick and all
+    together. It uses CPU linear-blend skinning within the joint limits. Ball
+    joints swing about the world vertical; hinges use their own axis.
+  - The Three adapter shares vertex arrays with the result. Posing therefore
+    restores the rest pose before any export, and tests compare against a
+    snapshot.

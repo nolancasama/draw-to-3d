@@ -58,6 +58,8 @@ export interface MethodContext {
   heightAt?: (x: number, y: number, d: number) => number;
   /** Drawing-preserving inflation only: texture UV of the representative colour for the unseen side at (x, y). */
   backUVAt?: (x: number, y: number) => [number, number] | null;
+  /** Inflation only: overrides front sampling in hidden anatomical overlap; null keeps projection. */
+  frontUVAt?: (x: number, y: number) => [number, number] | null;
 }
 
 /** Shared interface every conversion method implements. */

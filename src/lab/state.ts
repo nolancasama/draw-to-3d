@@ -16,7 +16,7 @@ export interface EditorOptions {
   symmetry: boolean;
 }
 
-export interface DebugOverlays { mask: boolean; rawContours: boolean; simplified: boolean; triangulation: boolean; anatomy: boolean }
+export interface DebugOverlays { mask: boolean; rawContours: boolean; simplified: boolean; triangulation: boolean; anatomy: boolean; volumes: boolean }
 
 type Listener = () => void;
 
@@ -31,7 +31,7 @@ export class LabState {
     tool: 'brush', color: [30, 30, 30, 255], width: 12, shapeFilled: true, fillTolerance: 32,
     grid: false, snap: false, gridSize: 25, symmetry: false,
   };
-  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false };
+  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false, volumes: false };
   autoConvert = true;
   /**
    * How the method is chosen. 'auto': from the category (the player's choice, else recognition);

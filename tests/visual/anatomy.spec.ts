@@ -20,7 +20,7 @@ test('capture anatomy screenshots', async ({ page }) => {
       await host.screenshot({ path: `test-results/evidence/anatomy-${id}-${v}.png` });
     }
     await page.getByTestId('view-iso').click();
-    for (const m of ['parts', 'joints', 'exploded'] as const) {
+    for (const m of ['parts', 'volumes', 'joints', 'exploded'] as const) {
       await page.getByTestId(`mode-${m}`).click();
       await page.waitForTimeout(350);
       await host.screenshot({ path: `test-results/evidence/anatomy-${id}-${m}.png` });
@@ -29,6 +29,16 @@ test('capture anatomy screenshots', async ({ page }) => {
     await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.anatomy = true; l.state.emit('overlays'); });
     await page.waitForTimeout(250);
     await page.screenshot({ path: `test-results/evidence/anatomy-${id}-overlay.png` });
-    await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.anatomy = false; l.state.emit('overlays'); });
+    await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.anatomy = false; l.state.overlays.volumes = true; l.state.emit('overlays'); });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: `test-results/evidence/anatomy-${id}-hidden-contours.png` });
+    await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.volumes = false; l.state.emit('overlays'); });
+    // One frame of each pose (the preview animates; a frame shows the joints staying attached).
+    for (const p of ['head', 'tail', 'legs', 'ears'] as const) {
+      await page.getByTestId(`pose-${p}`).click();
+      await page.waitForTimeout(400);
+      await host.screenshot({ path: `test-results/evidence/anatomy-${id}-pose-${p}.png` });
+    }
+    await page.getByTestId('pose-rest').click();
   }
 });

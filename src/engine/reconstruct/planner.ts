@@ -5,7 +5,7 @@ import { analyzeAnatomyDetailed, prepareAnatomyInput } from '../anatomy/analyze'
 import { buildAnatomy, eraseBoundaryInk, eraseOutlineInk, regionBackUV } from '../anatomy/build';
 import { measureOutlineInk } from '../methods/shared';
 import { ANATOMY_FAMILIES_IMPLEMENTED, ANATOMY_MIN_CONFIDENCE } from '../anatomy/layout';
-import { thicknessField } from '../anatomy/thickness';
+import { textureField } from '../anatomy/thickness';
 import type { WorldFrame } from '../methods/types';
 import { convert } from '../convert';
 import { computeProperties } from '../mesh/properties';
@@ -43,44 +43,67 @@ export interface ReconstructRequest extends ConvertRequest {
 }
 
 type AnatomyOutcome = { status: 'built' | 'fallback' | 'unsupported' | 'off' | null; reason?: string; inferred?: string[] };
+type Placement = { frame: WorldFrame; dx: number; dy: number };
 
 /**
  * Replaces an organic single-body result with anatomical parts when the category has an implemented
  * body plan and the drawing segments reliably. Mutates r only on success.
  */
-function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, category: CategoryDefinition | null): AnatomyOutcome {
+function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, category: CategoryDefinition | null, at: Placement | null): AnatomyOutcome {
   const family = category?.anatomy;
   if (!family) return { status: null };
   if (req.anatomy === 'off') return { status: 'off' };
   if (!ANATOMY_FAMILIES_IMPLEMENTED.includes(family)) return { status: 'unsupported' };
-  if (!r.ok || r.method !== 'inflate' || !r.texture) return { status: 'fallback', reason: 'The body could not be built as one organic shape first.' };
+  if (!r.ok || r.method !== 'inflate' || !r.texture || !at) return { status: 'fallback', reason: 'The drawing could not be prepared for anatomical volumes.' };
   const input = prepareAnatomyInput({ drawing: req.drawing, assets: req.assets, settings: used }, family);
   const { layout, reason } = analyzeAnatomyDetailed(input);
   if (!layout) return { status: 'fallback', reason: reason ?? 'The drawing could not be divided into body parts.' };
   if (layout.confidence < ANATOMY_MIN_CONFIDENCE) {
     return { status: 'fallback', reason: `The body parts could not be told apart reliably (${Math.round(layout.confidence * 100)}%): ${layout.notes[0] ?? 'unclear structure'}` };
   }
-  // One continuous body: the drawn outline inflated with per-part depth (thickness.ts). Always with
-  // the drawing texture, so unseen backs take a representative colour rather than a mirrored face.
-  const field = thicknessField(layout, used.metersPerPixel);
-  const backUVAt = regionBackUV(field, layout.debug.labels, r.texture);
-  let placed: { frame: WorldFrame; dx: number; dy: number } | null = null;
-  const r2 = convert({ drawing: req.drawing, assets: req.assets, settings: used }, true,
-    { heightAt: field.heightAt, backUVAt, onFrame: (frame, dx, dy) => { placed = { frame, dx, dy }; } });
-  const at = placed as { frame: WorldFrame; dx: number; dy: number } | null;
-  if (!r2.ok || !r2.texture || !r2.parts.length || !at) return { status: 'fallback', reason: 'The body could not be rebuilt with per-part depth.' };
-  const texture = r2.texture;
+  // Keep the original result intact until every independent volume and the combined budget pass.
+  const field = textureField(layout);
+  const texture = { ...r.texture, data: r.texture.data.slice() };
+  const backUVAt = regionBackUV(field, layout.debug.labels, texture);
   const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
   const rootLayout = layout.parts.find((p) => p.parent === null) ?? layout.parts[0];
   const ink = measureOutlineInk(texture, paper, [rootLayout.rings[0]]);
   eraseBoundaryInk(texture, layout.boundaryInk);
   eraseOutlineInk(texture, field, ink, layout.debug.labels, layout.debug.decorations, backUVAt);
   // The main piece is the animal; separate small marks stay as they are and move with the torso.
-  const main = r2.parts.reduce((a, p) => (p.indices.length > a.indices.length ? p : a), r2.parts[0]);
-  const b = buildAnatomy(layout, used, { inferHiddenLegs: req.inferHiddenLegs !== false, body: main, frame: at.frame, dx: at.dx, dy: at.dy, field, texture });
+  const main = r.parts.reduce((a, p) => (p.indices.length > a.indices.length ? p : a), r.parts[0]);
+  let b: ReturnType<typeof buildAnatomy>;
+  try {
+    b = buildAnatomy(layout, used, { inferHiddenLegs: req.inferHiddenLegs !== false, ...at, texture, debug: req.debug });
+  } catch (error) {
+    return { status: 'fallback', reason: `The part volumes could not be built: ${error instanceof Error ? error.message : String(error)}` };
+  }
   if (typeof b === 'string') return { status: 'fallback', reason: b };
-  const extras = r2.parts.filter((p) => p !== main).map((p) => ({ ...p, anatomyId: b.anatomy.parts[0].id }));
+  const extras = r.parts.filter((p) => p !== main).map((p) => {
+    const weights = new Float32Array(p.positions.length / 3 * 4);
+    for (let v = 0; v < p.positions.length / 3; v++) weights[v * 4] = 1;
+    return { ...p, anatomyId: b.anatomy.parts[0].id, skin: { joints: new Uint16Array(weights.length), weights } };
+  });
   const all = [...b.parts, ...extras];
+  // Placement convention for the assembled animal (independent volumes, offset in depth): lowest
+  // point on y = 0, centred in x and in z. The rig moves with the meshes.
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of all) for (let i = 0; i < p.positions.length; i += 3) for (let k = 0; k < 3; k++) {
+    const v = p.positions[i + k];
+    if (v < lo[k]) lo[k] = v;
+    if (v > hi[k]) hi[k] = v;
+  }
+  const move = [-(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2];
+  if (move.some((m) => Number.isFinite(m) && m !== 0)) {
+    for (const p of all) {
+      for (let i = 0; i < p.positions.length; i += 3) for (let k = 0; k < 3; k++) p.positions[i + k] += move[k];
+      p.properties = computeProperties(p.positions, p.indices, used.material.densityKgPerM3, p.properties.volume.available);
+    }
+    for (const a of b.anatomy.parts) {
+      a.pivot = [a.pivot[0] + move[0], a.pivot[1] + move[1], a.pivot[2] + move[2]];
+      if (a.attach) a.attach = [a.attach[0] + move[0], a.attach[1] + move[1], a.attach[2] + move[2]];
+    }
+  }
   let total = 0, totalIdx = 0;
   for (const p of all) { total += p.positions.length; totalIdx += p.indices.length; }
   if (totalIdx / 3 > used.limits.maxTriangles) return { status: 'fallback', reason: `The animal would need ${totalIdx / 3} triangles, above the ${used.limits.maxTriangles} limit.` };
@@ -91,21 +114,19 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
     for (let i = 0; i < p.indices.length; i++) allIdx[io + i] = p.indices[i] + po / 3;
     po += p.positions.length; io += p.indices.length;
   }
-  const solid = all.every((p) => p.validation.closed && p.validation.manifold && p.validation.outwardOriented);
   r.parts = all;
   r.texture = texture;
-  r.materials = r2.materials;
   r.collision = [...b.collision, ...extras.map((p) => ({ kind: 'triangle-mesh' as const, partId: p.id, convex: false }))];
   delete r.spines;
-  r.properties = computeProperties(allPos, allIdx, used.material.densityKgPerM3, solid,
-    'At least one part is not a closed solid, so totals for the whole animal are not available.');
+  r.properties = computeProperties(allPos, allIdx, used.material.densityKgPerM3, false,
+    'Independent anatomical volumes overlap at their joints; aggregate volume and mass are unavailable.');
   r.anatomy = b.anatomy;
   r.diagnostics.stats.vertices = total / 3;
   r.diagnostics.stats.triangles = totalIdx / 3;
   const drawn = b.anatomy.parts.filter((p) => p.source === 'drawn').map((p) => p.id);
   const hidden = b.anatomy.parts.filter((p) => p.source === 'inferred').length;
   r.diagnostics.messages.push(...b.notes, { severity: 'info', code: 'ANATOMY_BUILT',
-    message: `Built as one body with ${drawn.length} jointed parts (${drawn.join(', ')})${hidden ? `, plus ${hidden} hidden ${hidden === 1 ? 'leg' : 'legs'} behind it` : ''}.${hidden ? ' Total volume counts where the hidden legs overlap the body.' : ''}` });
+    message: `Built as ${drawn.length} separate closed anatomical volumes (${drawn.join(', ')}) with local flare collars${hidden ? `, plus ${hidden} hidden ${hidden === 1 ? 'leg' : 'legs'}` : ''}. Overlapping joints are excluded from aggregate volume and mass.` });
   if (req.debug && r.diagnostics.stages) r.diagnostics.stages.anatomy = layout.debug;
   return { status: 'built', inferred: b.anatomy.inferred };
 }
@@ -216,6 +237,7 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
     ? tryMultipart(req, category, chain, (step, cat) => stepSettings(base, step, cat), !!preferred) : null;
   let result: ConversionResult | null = multipart?.result ?? null;
   let usedSettings = multipart?.settings ?? base;
+  let placement: Placement | null = null;
   if (!multipart && selection === 'auto' && category?.structure && base.preset !== 'faithful') {
     extraMessages.push({ severity: 'info', code: 'MULTIPART_FALLBACK', message: 'Separate parts could not be identified and built reliably. Used the existing shape reconstruction instead.' });
   }
@@ -225,13 +247,14 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
       if (family.fillOutline && base.preset !== 'faithful') s = { ...s, repairs: { ...s.repairs, fillEnclosedRegions: true } };
       if (category.densityKgPerM3) s = { ...s, material: { ...s.material, densityKgPerM3: category.densityKgPerM3 } };
     }
-    const r = convert({ drawing: req.drawing, assets: req.assets, settings: s, debug: req.debug }, !!preferred && s.method.method === 'inflate');
+    const r = convert({ drawing: req.drawing, assets: req.assets, settings: s, debug: req.debug }, !!preferred && s.method.method === 'inflate',
+      category?.anatomy ? { onFrame: (frame, dx, dy) => { placement = { frame, dx, dy }; } } : {});
     const blocking = r.diagnostics.messages.find((m) => m.severity === 'error');
     if (r.ok || i === chain.length - 1 || !blocking || !RETRYABLE.has(blocking.code)) { result = r; usedSettings = s; break; }
     fallbacks.push({ method: chain[i].method, reason: blocking.message });
   }
   const r = result!;
-  const anatomy = selection === 'auto' ? attemptAnatomy(req, r, usedSettings, category) : { status: (category?.anatomy ? 'off' : null) as AnatomyOutcome['status'] };
+  const anatomy = selection === 'auto' ? attemptAnatomy(req, r, usedSettings, category, placement) : { status: (category?.anatomy ? 'off' : null) as AnatomyOutcome['status'] };
   const requested = chain[0].method;
   const used = usedSettings.method.method;
   const hollow = r.parts.some((p) => p.capacity !== undefined);

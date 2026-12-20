@@ -401,6 +401,29 @@ export class Editor {
         c.fillStyle = 'rgba(0,0,0,0.65)'; c.fillText(g.partId, x - c.measureText(g.partId).width / 2, y);
       }
     }
+    if (ov.volumes && an) {
+      // Each part's volume outline: drawn segments solid in the part colour, inferred (hidden) contour
+      // segments dashed in magenta; each joint's pivot with its blend (flare collar) radius.
+      const partIndex = new Map((this.state.result?.anatomy?.parts ?? []).map((p, i) => [p.id, i]));
+      const css = (id: string) => `#${(PART_COLORS[(partIndex.get(id) ?? 0) % PART_COLORS.length]).toString(16).padStart(6, '0')}`;
+      for (const v of an.volumes ?? []) {
+        const n = v.ring.length / 2;
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n, hidden = v.inferred[i] === 1 && v.inferred[j] === 1;
+          c.beginPath(); c.moveTo(v.ring[2 * i], v.ring[2 * i + 1]); c.lineTo(v.ring[2 * j], v.ring[2 * j + 1]);
+          c.setLineDash(hidden ? [5, 4] : []);
+          c.strokeStyle = hidden ? '#e0008a' : css(v.partId); c.lineWidth = hidden ? 2.5 : 1.5;
+          c.stroke();
+        }
+      }
+      c.setLineDash([]);
+      for (const jn of an.joints ?? []) {
+        c.beginPath(); c.arc(jn.pivot[0], jn.pivot[1], Math.max(1, jn.blendRadiusPx), 0, Math.PI * 2);
+        c.fillStyle = 'rgba(255,196,0,0.25)'; c.fill();
+        c.strokeStyle = '#c79100'; c.lineWidth = 1; c.stroke();
+        c.fillStyle = '#ff6d00'; c.fillRect(jn.pivot[0] - 2.5, jn.pivot[1] - 2.5, 5, 5);
+      }
+    }
     if (ov.simplified) {
       c.lineWidth = 2;
       for (const k of st.simplifiedContours) {
