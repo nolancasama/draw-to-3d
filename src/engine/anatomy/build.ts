@@ -16,6 +16,10 @@ import { buildPartVolume, type PartVolume } from './volumes';
 import { createJointSurface } from './joints';
 
 export const LIMB_DEPTH_SHARE = 0.5;
+/** Inflate grid resolution per part, before the triangle budget coarsens it. */
+export const ANATOMY_RESOLUTION = 14;
+/** Built triangles per estimated triangle, measured on the gallery animals. */
+const ANATOMY_ESTIMATE_SCALE = 1.25;
 const MAX_INFLUENCES = 4;
 
 export function jointFor(role: AnatomyRole, front: boolean): JointConstraint {
@@ -35,6 +39,8 @@ export interface AnatomyBuildOptions {
   dy: number;
   texture: RasterImage | null;
   debug?: boolean;
+  /** Per-part inflate resolution; set only by the triangle-budget retry. */
+  resolution?: number;
 }
 export interface AnatomyBuild {
   parts: MeshPart[];
@@ -77,7 +83,14 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   const meshes: MeshPart[] = [], rig: AnatomyPart[] = [], collision: CollisionShape[] = [], notes: Diagnostic[] = [];
   const surfaces = new Map<number, ReturnType<typeof createJointSurface>>();
   const base = defaultMethodSettings('inflate') as InflateSettings;
-  const method: InflateSettings = { ...base, ...(settings.method.method === 'inflate' ? settings.method : {}), resolution: 14 };
+  const method: InflateSettings = { ...base, ...(settings.method.method === 'inflate' ? settings.method : {}), resolution: opts.resolution ?? ANATOMY_RESOLUTION };
+  // All parts share the triangle budget: coarsen every part's grid evenly rather than give up.
+  // The inflate estimate runs under the built count for these small parts: calibrate it and step the
+  // resolution down until the estimate fits, so the budget is met in one build instead of a rebuild.
+  const estimateAt = (resolution: number) => ANATOMY_ESTIMATE_SCALE * entries.reduce((sum, e, j) =>
+    sum + inflateMethod.estimateTriangles({ componentIndex: j, rings: e.volume.rings, capIndices: new Uint32Array(0) }, { ...method, resolution }), 0);
+  const budget = 0.95 * settings.limits.maxTriangles;
+  if (opts.resolution === undefined) while (method.resolution > 8 && estimateAt(method.resolution) > budget) method.resolution--;
   if (opts.debug) { layout.debug.volumes = []; layout.debug.joints = []; }
   let triangles = 0;
   for (let j = 0; j < entries.length; j++) {
@@ -85,6 +98,8 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     const parentIndex = lp.parent ? index.get(lp.parent) : undefined;
     const parent = parentIndex === undefined ? undefined : entries[parentIndex];
     e.z = parent?.z ?? 0;
+    // Doc-px rigid shift along the part's own axis (an ear sunk into the head's curve), else zero.
+    let sink = 0;
     if (parent) {
       // A global torso depth can float an ear or foot beyond the parent's thin local surface.
       // Sample the actual overlap near the pivot and use one rigid offset for the whole child.
@@ -93,8 +108,21 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
         parentHalf = Math.max(parentHalf, parent.volume.localHalfDepthAt(lp.pivot[0] + sx * reach, lp.pivot[1] + sy * reach));
       if (front && lp.role === 'head') e.z += 0.35 * parentHalf;
-      else if ((lp.role === 'leg' && (front || /-(near|far)$/.test(lp.id))) ||
-        (!front && lp.role === 'ear' && /-(near|far)$/.test(lp.id))) {
+      else if (!front && lp.role === 'ear' && /-(near|far)$/.test(lp.id)) {
+        // Side-view ears stand apart on the head's round top, not on its thin outline: read the head's
+        // depth a little inside the root, and set each ear well out towards its own side.
+        const inward = parent.volume.inscribedRadius * scale * 0.4;
+        const inner = parent.volume.localHalfDepthAt(lp.pivot[0] - lp.axis[0] * inward, lp.pivot[1] - lp.axis[1] * inward);
+        const half = Math.max(parentHalf, inner);
+        const offset = Math.max(0, Math.min(half - volume.halfDepth, 0.45 * half));
+        e.z += /-far$/.test(lp.id) ? -offset : offset;
+        // Out at that depth the round head has already curved down: sink the ear along its axis until
+        // its root is inside the head, so it stands embedded instead of on a ridge above the surface.
+        const need = offset + 0.5 * volume.halfDepth, maxSink = volume.inscribedRadius * scale * 1.2;
+        for (sink = 0; sink < maxSink; sink += scale * 0.5)
+          if (parent.volume.localHalfDepthAt(lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink) >= need) break;
+        sink = Math.min(sink, maxSink);
+      } else if (lp.role === 'leg' && (front || /-(near|far)$/.test(lp.id))) {
         const room = Math.max(0, parentHalf - volume.halfDepth * 0.6);
         const offset = Math.min(room, LIMB_DEPTH_SHARE * parentHalf);
         e.z += /-far$/.test(lp.id) ? -offset : offset;
@@ -105,15 +133,16 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     const g = inflateMethod.build(shape, method, {
       frame, settings, drawingTexture: opts.texture ?? undefined, heightAt: volume.heightAt,
       backUVAt: () => representative,
-      frontUVAt: (x, y) => volume.isDrawnAt(x, y) ? null : representative,
+      frontUVAt: (x, y) => volume.isDrawnAt(x, y) ? null : opts.texture ? volume.hiddenUVAt(x, y, opts.texture) ?? representative : representative,
     });
     for (let i = 0; i < g.positions.length; i += 3) {
-      g.positions[i] -= dx; g.positions[i + 1] -= dy; g.positions[i + 2] += e.z;
+      g.positions[i] -= dx + lp.axis[0] * sink * mpp; g.positions[i + 1] -= dy - lp.axis[1] * sink * mpp; g.positions[i + 2] += e.z;
     }
     triangles += g.indices.length / 3;
-    if (triangles > settings.limits.maxTriangles) return `The anatomical parts exceed the ${settings.limits.maxTriangles} triangle limit.`;
+    // Far over budget: stop early; slightly over: finish, then rebuild coarser below.
+    if (triangles > 3 * settings.limits.maxTriangles) return `The anatomical parts exceed the ${settings.limits.maxTriangles} triangle limit.`;
     const joints = new Uint16Array(g.positions.length / 3 * MAX_INFLUENCES), weights = new Float32Array(joints.length);
-    const pivot = world(lp.pivot[0], lp.pivot[1], e.z);
+    const pivot = world(lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink, e.z);
     const joint = parent ? jointFor(lp.role, front) : { kind: 'fixed' as const };
     const blend = parent ? volume.blendRadius * scale * mpp : 0;
     const maxAngle = joint.kind === 'ball' ? joint.swingDeg + joint.twistDeg :
@@ -124,8 +153,9 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       if (!surface) { surface = createJointSurface(meshes[parentIndex]); surfaces.set(parentIndex, surface); }
     }
     for (let v = 0; v < g.positions.length / 3; v++) {
-      const x = (g.positions[v * 3] + dx) / mpp + frame.originX;
-      const y = frame.originY - (g.positions[v * 3 + 1] + dy) / mpp;
+      // The part's own drawing coordinates (before the sink shift) for its collar lookup.
+      const x = (g.positions[v * 3] + dx) / mpp + frame.originX + lp.axis[0] * sink;
+      const y = frame.originY - (g.positions[v * 3 + 1] + dy) / mpp + lp.axis[1] * sink;
       let parentWeight = parent ? volume.collarWeightAt(x, y) : 0;
       if (parentWeight > 0 && surface && maxAngle > 0) {
         const point: Vec3 = [g.positions[v * 3], g.positions[v * 3 + 1], g.positions[v * 3 + 2]];
@@ -160,7 +190,7 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     rig.push({
       id: lp.id, role: lp.role, meshPartId: id, parent: lp.parent,
       pivot,
-      attach: parent ? world(lp.pivot[0], lp.pivot[1], parent.z) : null,
+      attach: parent ? world(lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink, parent.z) : null,
       rotation: restRotation(lp.axis[0], -lp.axis[1]), length: length * mpp,
       joint, source: e.source,
       method: 'inflate', confidence: lp.confidence * (e.source === 'inferred' ? 0.8 : 1),
@@ -170,6 +200,11 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       layout.debug.volumes!.push({ partId: lp.id, mode: volume.mode, ring: Float32Array.from(volume.rings[0]), inferred: volume.inferred.slice() });
       if (lp.parent) layout.debug.joints!.push({ partId: lp.id, parentId: lp.parent, pivot: [...lp.pivot], blendRadiusPx: volume.blendRadius * scale });
     }
+  }
+  if (triangles > settings.limits.maxTriangles) {
+    const next = Math.max(8, Math.floor(method.resolution * Math.sqrt(0.85 * settings.limits.maxTriangles / triangles)));
+    if (next >= method.resolution) return `The anatomical parts exceed the ${settings.limits.maxTriangles} triangle limit.`;
+    return buildAnatomy(layout, settings, { ...opts, resolution: next });
   }
   inferred.push('Each part has its own round depth from its drawn width; hidden contours and local joint collars are inferred.');
   if (order.some((p) => p.role === 'leg')) inferred.push('Legs are placed within their parent volume with rigid near/far depth offsets.');
@@ -306,53 +341,203 @@ export function eraseOutlineInk(texture: RasterImage, field: ThicknessField, ink
     }
     ring = Int32Array.from(next);
   }
-  head = 0; tail = 0;
-  for (let i = 0; i < N; i++) if (!fill[i]) {
-    const x = i % W;
-    if ((x && fill[i - 1]) || (x < W - 1 && fill[i + 1]) || (i >= W && fill[i - W]) || (i < N - W && fill[i + W])) queue[tail++] = i;
+  // Each pixel (outside ones too: the rim samples just past the edge) takes its nearest part's colour.
+  const owner = new Uint16Array(N), fills = new Map<number, [number, number, number] | null>();
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = cell(x, y), label = field.nearest[c];
+    owner[y * W + x] = label;
+    if (!fills.has(label)) fills.set(label, interior(x, y));
   }
-  while (head < tail) {
-    const i = queue[head++], x = i % W;
-    const visit = (j: number) => {
-      if (!fill[j]) return;
-      fill[j] = 0;
-      d[4 * j] = d[4 * i]; d[4 * j + 1] = d[4 * i + 1]; d[4 * j + 2] = d[4 * i + 2]; d[4 * j + 3] = d[4 * i + 3];
-      queue[tail++] = j;
-    };
-    if (x) visit(i - 1); if (x < W - 1) visit(i + 1); if (i >= W) visit(i - W); if (i < N - W) visit(i + W);
-  }
+  inpaint(texture, fill, owner, markBoxes(decorations, W, H));
   return count;
 }
 
+/** Pixels inside the detected marks' boxes (eyes, whiskers, stripes): never a fill source first. */
+function markBoxes(decorations: AnatomyLayout['debug']['decorations'], W: number, H: number): Uint8Array {
+  const out = new Uint8Array(W * H);
+  for (const { box: [bx, by, bw, bh] } of decorations)
+    for (let y = Math.max(0, Math.floor(by) - 1); y < Math.min(H, Math.ceil(by + bh) + 1); y++)
+      for (let x = Math.max(0, Math.floor(bx) - 1); x < Math.min(W, Math.ceil(bx + bw) + 1); x++) out[y * W + x] = 1;
+  return out;
+}
+
 /**
- * Removes ink that became a reconstructed part boundary from the texture: those pixels take the colour
- * of the nearest pixel that is not boundary ink (breadth-first), so the line between head and body does
- * not show on the surface. Decorations (eyes, stripes) are never in the boundary mask. In place.
+ * Fills the marked pixels breadth-first from clean neighbours: first from the same part's pixels that
+ * are not detected marks, so a whisker, nose or stripe touching the cleaned band is never smeared across
+ * it (the steep rim of a volume stretches that band); then from the same part; then from anything.
+ * Nearest-pixel filling keeps a part's local colour (an ear's orange rim, not its pink middle). Clears `mark`.
  */
-export function eraseBoundaryInk(texture: RasterImage, boundary: AnatomyLayout['boundaryInk']): number {
-  const W = texture.width, H = texture.height, N = W * H, d = texture.data, k = boundary.scale;
-  const marked = new Uint8Array(N);
-  let count = 0;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const bx = Math.floor(x / k), by = Math.floor(y / k);
-    if (bx < boundary.width && by < boundary.height && boundary.data[by * boundary.width + bx]) { marked[y * W + x] = 1; count++; }
+function inpaint(texture: RasterImage, mark: Uint8Array, owner: Uint16Array, avoid: Uint8Array): void {
+  const W = texture.width, N = W * texture.height, d = texture.data, queue = new Int32Array(N);
+  for (let pass = 0; pass < 3; pass++) {
+    let head = 0, tail = 0;
+    for (let i = 0; i < N; i++) if (!mark[i] && (pass > 0 || !avoid[i])) {
+      const x = i % W;
+      if ((x && mark[i - 1]) || (x < W - 1 && mark[i + 1]) || (i >= W && mark[i - W]) || (i < N - W && mark[i + W])) queue[tail++] = i;
+    }
+    while (head < tail) {
+      const i = queue[head++], x = i % W;
+      for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) {
+        if (j < 0 || j >= N || !mark[j] || (pass < 2 && owner[j] !== owner[i])) continue;
+        mark[j] = 0;
+        d[4 * j] = d[4 * i]; d[4 * j + 1] = d[4 * i + 1]; d[4 * j + 2] = d[4 * i + 2]; d[4 * j + 3] = d[4 * i + 3];
+        queue[tail++] = j;
+      }
+    }
   }
-  if (!count) return 0;
-  const queue = new Int32Array(N);
+}
+
+/**
+ * Removes the construction ink the child drew between body parts (head/body, legs, tail, ears) from the
+ * texture, at texture resolution. The segmentation seams say where such lines can be; colour says which
+ * pixels are the line: pixels near a seam lying on the colour ramp from the part's own fill towards the
+ * measured line colour, grown along the stroke (a cut can sit off the stroke's centre) and out over its
+ * anti-aliased fringe. Each erased pixel takes the colour of the nearest clean pixel of its OWN part, so
+ * no colour crosses a join and no halo of another part is left. Eyes, stripes and other marks that do
+ * not lie on a seam, and colours off that ramp (pink inner ears, a cream muzzle), are kept. The layout's
+ * seams and labels are only read. In place; returns the number of pixels recoloured.
+ */
+export function eraseBoundaryInk(texture: RasterImage, field: ThicknessField, inkPx: number, labels: AnatomyLayout['debug']['labels'],
+  decorations: AnatomyLayout['debug']['decorations'], interiorUV: (x: number, y: number) => [number, number] | null): number {
+  const W = texture.width, H = texture.height, N = W * H, d = texture.data, k = field.scale;
+  const FW = labels.width, FH = labels.height, L = labels.data;
+  const cell = (x: number, y: number) => Math.min(FH - 1, Math.floor(y / k)) * FW + Math.min(FW - 1, Math.floor(x / k));
+  const seam = new Uint8Array(FW * FH);
+  let seams = 0;
+  for (let i = 0; i < FW * FH; i++) {
+    const a = L[i];
+    if (!a) continue;
+    const x = i % FW;
+    if ((x < FW - 1 && L[i + 1] && L[i + 1] !== a) || (i + FW < FW * FH && L[i + FW] && L[i + FW] !== a)) {
+      seam[i] = 1; seams++;
+      if (x < FW - 1) seam[i + 1] = 1;
+      if (i + FW < FW * FH) seam[i + FW] = 1;
+    }
+  }
+  if (!seams) return 0;
+  const seamD2 = squaredDistance(seam, FW, FH);
+  const line = Math.max(2, inkPx);
+  // Seed band: the stroke the seam was cut through. Reach: how far the stroke may run from the cut.
+  const seedBand = (line / 2 + 1.5) / k + 0.75, reach = (2 * line + 4) / k + 1;
+  // Fill colour per part (cached by label): the most common colour deep inside it.
+  const fills = new Map<number, [number, number, number] | null>();
+  const fillOf = (x: number, y: number, label: number) => {
+    let c = fills.get(label);
+    if (c === undefined) {
+      const uv = interiorUV(x, y);
+      c = uv ? (() => { const p = 4 * (Math.min(H - 1, Math.floor(uv[1] * H)) * W + Math.min(W - 1, Math.floor(uv[0] * W))); return [d[p], d[p + 1], d[p + 2]] as [number, number, number]; })() : null;
+      fills.set(label, c);
+    }
+    return c;
+  };
+  const labelAt = new Uint16Array(N), near = new Uint8Array(N);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = cell(x, y), i = y * W + x;
+    labelAt[i] = L[c];
+    if (L[c] && seamD2[c] <= reach * reach) near[i] = seamD2[c] <= seedBand * seedBand ? 2 : 1;
+  }
+  // The line colour: the most common colour in the seed band that clearly differs from its part's fill.
+  const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
+  for (let i = 0; i < N; i++) if (near[i] === 2) {
+    const x = i % W, f = fillOf(x, (i - x) / W, labelAt[i]), p = 4 * i;
+    if (!f || Math.abs(d[p] - f[0]) + Math.abs(d[p + 1] - f[1]) + Math.abs(d[p + 2] - f[2]) < 90) continue;
+    const key = (d[p] >> 4) * 256 + (d[p + 1] >> 4) * 16 + (d[p + 2] >> 4);
+    const e = bins.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+    e.n++; e.r += d[p]; e.g += d[p + 1]; e.b += d[p + 2];
+    bins.set(key, e);
+  }
+  const top = [...bins.values()].sort((a, b) => b.n - a.n)[0];
+  if (!top || top.n < 4) return 0; // a filled drawing without drawn joins: nothing to remove
+  const ink = [top.r / top.n, top.g / top.n, top.b / top.n];
+  // Per part: its fill colour and the ramp fill → line colour (0 fill, 1 line).
+  let maxLabel = 0;
+  for (let i = 0; i < FW * FH; i++) if (L[i] > maxLabel) maxLabel = L[i];
+  const fillR = new Float64Array(maxLabel + 1), fillG = new Float64Array(maxLabel + 1), fillB = new Float64Array(maxLabel + 1);
+  const rampLen2 = new Float64Array(maxLabel + 1);
+  for (let i = 0; i < N; i++) {
+    const label = labelAt[i];
+    if (!label || rampLen2[label]) continue;
+    const x = i % W, f = fillOf(x, (i - x) / W, label);
+    const len2 = f ? (ink[0] - f[0]) ** 2 + (ink[1] - f[1]) ** 2 + (ink[2] - f[2]) ** 2 : 0;
+    // No fill, or line and fill alike (the join is invisible already): -1, never ink.
+    rampLen2[label] = f && len2 >= 60 * 60 ? len2 : -1;
+    if (f) { fillR[label] = f[0]; fillG[label] = f[1]; fillB[label] = f[2]; }
+  }
+  const keep = new Uint8Array(N);
+  for (const dec of decorations) {
+    const [bx, by, bw, bh] = dec.box;
+    // A "mark" within reach of a join is the join's own drawn line (the analysis can take it for one).
+    if (seamD2[cell(bx + bw / 2, by + bh / 2)] <= (reach + Math.min(bw, bh) / 2 / k) ** 2) continue;
+    for (let y = Math.max(0, Math.floor(by)); y < Math.min(H, Math.ceil(by + bh)); y++)
+      for (let x = Math.max(0, Math.floor(bx)); x < Math.min(W, Math.ceil(bx + bw)); x++) keep[y * W + x] = 1;
+  }
+  // Classify each pixel once: 2 = line core, 1 = partial ink (anti-aliased fringe), 0 = neither.
+  const inkClass = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const label = labelAt[i], len2 = rampLen2[label];
+    if (!label || len2 <= 0) continue;
+    const p = 4 * i, vr = ink[0] - fillR[label], vg = ink[1] - fillG[label], vb = ink[2] - fillB[label];
+    const cr = d[p] - fillR[label], cg = d[p + 1] - fillG[label], cb = d[p + 2] - fillB[label];
+    const t = (cr * vr + cg * vg + cb * vb) / len2;
+    const or = cr - t * vr, og = cg - t * vg, ob = cb - t * vb, off2 = or * or + og * og + ob * ob;
+    inkClass[i] = t > 0.45 && off2 < 70 * 70 ? 2 : t > 0.08 && off2 < 90 * 90 ? 1 : 0;
+  }
+  const isCore = (i: number) => inkClass[i] === 2;
+  const mark = new Uint8Array(N), queue = new Int32Array(N);
   let head = 0, tail = 0;
-  for (let i = 0; i < N; i++) if (!marked[i]) {
+  // Seeds: line pixels on the cut, and line pixels where a join line meets the outer outline (a cut
+  // can sit a stroke or two away from the drawn line; a construction line runs outline to outline,
+  // an eye does not).
+  const rim = (line + 1.5) / k;
+  for (let i = 0; i < N; i++) {
+    if (!near[i] || keep[i]) continue;
     const x = i % W;
-    if ((x && marked[i - 1]) || (x < W - 1 && marked[i + 1]) || (i >= W && marked[i - W]) || (i < N - W && marked[i + W])) queue[tail++] = i;
+    if ((near[i] === 2 || field.dist[cell(x, (i - x) / W)] <= rim) && isCore(i)) { mark[i] = 1; queue[tail++] = i; }
   }
   while (head < tail) {
     const i = queue[head++], x = i % W;
-    const visit = (j: number) => {
-      if (!marked[j]) return;
-      marked[j] = 0;
-      d[4 * j] = d[4 * i]; d[4 * j + 1] = d[4 * i + 1]; d[4 * j + 2] = d[4 * i + 2]; d[4 * j + 3] = d[4 * i + 3];
-      queue[tail++] = j;
-    };
-    if (x) visit(i - 1); if (x < W - 1) visit(i + 1); if (i >= W) visit(i - W); if (i < N - W) visit(i + W);
+    for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) {
+      if (j < 0 || j >= N || mark[j] || keep[j] || !near[j] || !isCore(j)) continue;
+      mark[j] = 1; queue[tail++] = j;
+    }
   }
+  // A stroke that continues removed join ink at two ends far apart (a body's outline drawn on through
+  // an overlapping head) is a join line too, wherever its middle lies. A mouth, a whisker or a stripe
+  // meets the join lines at most at one end.
+  const seen = new Uint8Array(N), comp: number[] = [];
+  for (let s0 = 0; s0 < N; s0++) {
+    if (seen[s0] || mark[s0] || keep[s0] || !labelAt[s0] || !isCore(s0)) continue;
+    comp.length = 0; comp.push(s0); seen[s0] = 1;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let c = 0; c < comp.length && comp.length < N / 50; c++) {
+      const i = comp[c], x = i % W;
+      for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) {
+        if (j < 0 || j >= N || seen[j] || keep[j] || !labelAt[j]) continue;
+        if (mark[j]) { const y = (i - x) / W; minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); continue; }
+        if (!isCore(j)) continue;
+        seen[j] = 1; comp.push(j);
+      }
+    }
+    if (comp.length >= N / 50 || !Number.isFinite(minX) || Math.hypot(maxX - minX, maxY - minY) < 6 * line) continue;
+    for (const i of comp) { mark[i] = 1; queue[tail++] = i; }
+  }
+  // Anti-aliased fringe: up to two pixels of partial ink round the stroke, never a kept mark.
+  let ring = queue.slice(0, tail);
+  for (let pass = 0; pass < 2; pass++) {
+    const next: number[] = [];
+    for (const i of ring) {
+      const x = i % W;
+      for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) {
+        if (j < 0 || j >= N || mark[j] || keep[j] || !labelAt[j]) continue;
+        if (inkClass[j]) { mark[j] = 1; next.push(j); }
+      }
+    }
+    ring = Int32Array.from(next);
+  }
+  let count = 0;
+  for (let i = 0; i < N; i++) count += mark[i];
+  if (!count) return 0;
+  // Fill from the clean fill colour of the same part first: no colour crosses the join.
+  inpaint(texture, mark, labelAt, markBoxes(decorations, W, H));
   return count;
 }

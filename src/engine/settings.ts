@@ -28,7 +28,7 @@ const QUALITY: Record<Exclude<QualityPreset, 'custom'>, {
   analysisResolution: number; maxContourPoints: number; maxTriangles: number; timeoutMs: number;
 }> = {
   low: { analysisResolution: 256, maxContourPoints: 6000, maxTriangles: 30000, timeoutMs: 6000 },
-  medium: { analysisResolution: 512, maxContourPoints: 20000, maxTriangles: 80000, timeoutMs: 10000 },
+  medium: { analysisResolution: 512, maxContourPoints: 20000, maxTriangles: 11000, timeoutMs: 10000 },
   high: { analysisResolution: 1024, maxContourPoints: 60000, maxTriangles: 250000, timeoutMs: 20000 },
 };
 

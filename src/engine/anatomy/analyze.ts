@@ -101,7 +101,11 @@ function analyze(input: AnatomyInput): AnatomyLayout | string {
   if (area < 4) return 'The drawing is empty.';
   // Ink-enclosed regions decide only when they actually separate parts. A whole animal drawn as one
   // continuous outline encloses one interior: its legs, head and tail are found as constrictions.
-  const enclosed = usefulEnclosure(enclosedRegions(preFillMask, mask), W, H, area);
+  const paperEnclosed = usefulEnclosure(enclosedRegions(preFillMask, mask), W, H, area);
+  // A coloured-in animal has no paper inside, so the paper test finds nothing; its dark drawn lines
+  // still separate the parts the child meant (an ear from the head at its drawn base, not at the
+  // narrowest point of the silhouette).
+  const enclosed = paperEnclosed ?? usefulEnclosure(enclosedRegions(darkLines(image, mask, paper), mask), W, H, area);
   let labels = enclosed ? refineRegions(enclosed, W, H) : splitConstrictions(mask);
   let regions = describeRegions(labels, W, H);
   if (!regions.length) return 'No regions were found.';
@@ -183,7 +187,7 @@ function analyze(input: AnatomyInput): AnatomyLayout | string {
     label: 1, area, x: 0, y: 0, minX: 0, minY: 0, maxX: W - 1, maxY: H - 1, exposure: 0,
   }, 1);
   const inkWidth = wholeRings.length ? measureOutlineInk(image, paper, wholeRings) : 0;
-  const boundary = boundaryInk(input, labels, inkWidth, enclosed !== null);
+  const boundary = boundaryInk(input, labels, inkWidth, paperEnclosed !== null);
   const decorations = findDecorations(input, labels, regionToPart, boundary, inkWidth);
   const debugLabels = new Uint16Array(N), debugRegions: AnatomyDebug['regions'] = [];
   const index = new Int32Array(regions.length + 1);
@@ -365,4 +369,15 @@ function findDecorations(input: AnatomyInput, labels: Int32Array, parts: Map<num
       box: [mark.minX * s, mark.minY * s, (mark.maxX - mark.minX + 1) * s, (mark.maxY - mark.minY + 1) * s] });
   }
   return result;
+}
+
+/** Dark drawn lines inside the silhouette (composited on the paper): the enclosure ink of a coloured drawing. */
+function darkLines(image: AnatomyInput['image'], silhouette: Mask, paper: AnatomyInput['paper']): Mask {
+  const N = silhouette.data.length, d = image.data, out = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (silhouette.data[i]) {
+    const p = 4 * i, a = d[p + 3] / 255;
+    const r = d[p] * a + paper[0] * (1 - a), g = d[p + 1] * a + paper[1] * (1 - a), b = d[p + 2] * a + paper[2] * (1 - a);
+    if (0.299 * r + 0.587 * g + 0.114 * b < 85) out[i] = 1;
+  }
+  return { width: silhouette.width, height: silhouette.height, data: out };
 }

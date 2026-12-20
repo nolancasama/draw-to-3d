@@ -68,13 +68,16 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
   const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
   const rootLayout = layout.parts.find((p) => p.parent === null) ?? layout.parts[0];
   const ink = measureOutlineInk(texture, paper, [rootLayout.rings[0]]);
-  eraseBoundaryInk(texture, layout.boundaryInk);
+  eraseBoundaryInk(texture, field, ink, layout.debug.labels, layout.debug.decorations, backUVAt);
   eraseOutlineInk(texture, field, ink, layout.debug.labels, layout.debug.decorations, backUVAt);
   // The main piece is the animal; separate small marks stay as they are and move with the torso.
   const main = r.parts.reduce((a, p) => (p.indices.length > a.indices.length ? p : a), r.parts[0]);
   let b: ReturnType<typeof buildAnatomy>;
+  // The separate marks keep their triangles; the body parts get the rest of the budget.
+  const markTriangles = r.parts.reduce((sum, p) => sum + (p === main ? 0 : p.indices.length / 3), 0);
+  const partBudget = { ...used, limits: { ...used.limits, maxTriangles: Math.max(1, used.limits.maxTriangles - markTriangles) } };
   try {
-    b = buildAnatomy(layout, used, { inferHiddenLegs: req.inferHiddenLegs !== false, ...at, texture, debug: req.debug });
+    b = buildAnatomy(layout, partBudget, { inferHiddenLegs: req.inferHiddenLegs !== false, ...at, texture, debug: req.debug });
   } catch (error) {
     return { status: 'fallback', reason: `The part volumes could not be built: ${error instanceof Error ? error.message : String(error)}` };
   }

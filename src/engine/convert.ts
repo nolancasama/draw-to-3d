@@ -1,7 +1,7 @@
 // convert(): the 13-stage pipeline (docs/ARCHITECTURE.md). Pure, deterministic, never throws.
 import earcut from 'earcut';
 import type {
-  CollisionShape, ConversionResult, ConvertRequest, Contour, DebugStages, Diagnostic, Diagnostics, DrawingDocument,
+  CollisionShape, ConversionResult, ConversionSettings, ConvertRequest, Contour, DebugStages, Diagnostic, Diagnostics, DrawingDocument,
   MeshPart, PhysicalProperties, RasterImage, RGBA, SpineData,
 } from './types';
 import { ENGINE_FORMAT_VERSION } from './types';
@@ -279,12 +279,22 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
     }
   }
   const frame: WorldFrame = { metersPerPixel: settings.metersPerPixel, originX: (minX + maxX) / 2, originY: maxY, docWidth: W, docHeight: H };
-  let estimate = 0;
-  for (const s of shapes) estimate += method.estimateTriangles(s, settings.method);
-  if (estimate > settings.limits.maxTriangles) {
-    return err('LIMIT_TRIANGLES', `The object would have about ${estimate} triangles, above the ${settings.limits.maxTriangles} limit.`,
+  // Over the triangle budget, a resolution-driven method is built coarser rather than refused.
+  let methodSettings = settings.method;
+  const estimateAll = () => shapes.reduce((sum, s) => sum + method.estimateTriangles(s, methodSettings), 0);
+  let estimate = estimateAll();
+  const requested = estimate, limit = settings.limits.maxTriangles;
+  for (let attempt = 0; attempt < 8 && estimate > limit; attempt++) {
+    const next = coarsenMethod(methodSettings, limit / estimate);
+    if (!next) break;
+    methodSettings = next; estimate = estimateAll();
+  }
+  if (estimate > limit) {
+    return err('LIMIT_TRIANGLES', `The object would have about ${estimate} triangles, above the ${limit} limit.`,
       'Increase contour simplification or use a lower quality preset.');
   }
+  if (methodSettings !== settings.method) diag.repairs.push({ kind: 'triangle-budget', origin: 'numerical', amount: requested,
+    description: `Built with a coarser mesh (about ${estimate} instead of ${requested} triangles) to stay within the ${limit} triangle limit.` });
   // The drawing-preserving planner samples the already colour-bled texture when
   // inferring unseen surfaces. Ordinary/manual methods keep their original path.
   const paperMask = rep.records.some((r) => r.kind === 'fill-enclosed' || r.kind === 'fill-holes') ? rep.filledHoles : null;
@@ -293,7 +303,7 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
   const ctx = { frame, settings, drawingTexture, heightAt: hooks.heightAt, backUVAt: hooks.backUVAt };
   if (method.check) {
     for (const s of shapes) {
-      const why = method.check(s, settings.method, ctx);
+      const why = method.check(s, methodSettings, ctx);
       if (why) {
         diag.messages.push({ severity: 'error', code: 'METHOD_UNSUITABLE', componentIndex: s.componentIndex,
           message: `${method.label} can't be used${shapes.length > 1 ? ` for part ${s.componentIndex + 1}` : ''}: ${why}`,
@@ -307,7 +317,7 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
   const spines: SpineData[] = [];
   let methodCollision = false;
   for (const s of shapes) {
-    const g = method.build(s, settings.method, ctx);
+    const g = method.build(s, methodSettings, ctx);
     const id = `part-${s.componentIndex}`;
     parts.push({
       id, componentIndex: s.componentIndex,
@@ -345,7 +355,7 @@ function run(req: ConvertRequest, diag: Diagnostics, methodId: ConversionResult[
   stage('build');
 
   // 9–10. Materials + texture
-  const materials = method.materials(settings.method, ctx);
+  const materials = method.materials(methodSettings, ctx);
   const texture = drawingTexture ?? buildTexture(image, paper, paperMask, mask.width, k, settings.extraction.alphaThreshold, field.keyed);
   diag.stats.textureWidth = texture.width;
   diag.stats.textureHeight = texture.height;
@@ -436,4 +446,19 @@ function contourList(comps: Float64Array[][]): Contour[] {
   const depthOf = (i: number, guard = 0): number => (out[i].parent < 0 || guard > out.length ? 0 : depthOf(out[i].parent, guard + 1) + 1);
   for (let i = 0; i < out.length; i++) out[i].depth = depthOf(i);
   return out;
+}
+
+/**
+ * A coarser copy of resolution-driven method settings for a triangle budget (`ratio` = limit / estimate),
+ * or null when the method has no such resolution or it is already at its minimum.
+ */
+export function coarsenMethod(m: ConversionSettings['method'], ratio: number): ConversionSettings['method'] | null {
+  const area = Math.sqrt(Math.max(0.01, ratio)) * 0.97;
+  switch (m.method) {
+    case 'inflate': { const r = Math.max(8, Math.floor(m.resolution * area)); return r < m.resolution ? { ...m, resolution: r } : null; }
+    case 'sphere': case 'ellipsoid': case 'lathe': { const n = Math.max(8, Math.floor(m.segments * area)); return n < m.segments ? { ...m, segments: n } : null; }
+    // The tube closes its caps only for a multiple of four segments.
+    case 'tube': { const n = Math.max(8, Math.floor(m.segments * Math.max(0.01, ratio) * 0.97 / 4) * 4); return n < m.segments ? { ...m, segments: n } : null; }
+    default: return null;
+  }
 }

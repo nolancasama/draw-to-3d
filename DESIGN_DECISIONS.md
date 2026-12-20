@@ -733,3 +733,73 @@ corrected the following:
   - The Three adapter shares vertex arrays with the result. Posing therefore
     restores the rest pose before any export, and tests compare against a
     snapshot.
+
+## 2026-12-20 — Construction-ink cleanup, independent ears, pressed contacts, 11k triangle budget
+
+Plan review of a user brief (accepted with changes); implemented by Claude
+directly at the user's request ("do yourself, no codex").
+
+**Drawn part lines drive segmentation in coloured drawings.** The paper-hole
+enclosure test finds nothing in a coloured-in animal, so its parts were cut at
+silhouette constrictions: an ear was cut well above its drawn base and its
+lower half (inner-ear pink included) became head. When the paper test fails,
+the dark drawn lines (luminance < 85) are now the enclosure ink
+(`analyze.ts` `darkLines`). Uncoloured stroke drawings still take the paper
+path first; the held-out score is unchanged (13/24 bodies, 0/17 faces).
+- *Rejected:* moving the cut to the nearest line after constriction
+  splitting. It cannot recover a region the constriction stage never made.
+
+**Ears.** Front-view ears may droop beside the head (ears touching the head
+more than the torso, off-centre, not below it); candidates are taken largest
+first. Each ear is its own closed volume whose depth tapers from root
+(min of 0.5 × root half-width, 0.75 × inscribed radius, 0.35 × length) to
+30% at the tip, with a round cross-section. Side-view near/far ears stand at
+±0.45 of the head's depth read inside the root, and are sunk along their axis
+until the root is inside the curved head. The buried root narrows and keeps
+clear of the head's thin outline, so it never pokes out of the side.
+- *Rejected:* the old uniform 0.3 depth ratio (paper-thin sheets) and a
+  sphere-like inflation from the inscribed radius alone (too thick).
+
+**Contacts are pressed volumes, not fillets.** The geometric flare is 0.12 of
+the blend radius (was 0.5) and ears have no widened collar. Parts keep their
+own curvature; the intersection of two rounded volumes gives the crease. The
+skin collar (articulation weights) is unchanged.
+
+**Construction-ink cleanup (`eraseBoundaryInk`).** Rewritten at texture
+resolution. The seams say where join lines can be; colour says which pixels
+are line: pixels on the ramp from the part's fill to the measured line colour,
+seeded on the cut and where a join line meets the outline, grown along the
+stroke up to (2 × line + 4) px from the seam, plus the anti-aliased fringe. A
+stroke continuing removed join ink at two far-apart ends (a body outline drawn
+through an overlapping head) is removed whole. Marks within that reach of a
+seam are treated as line; other marks are kept. Erased pixels are filled from
+the nearest clean pixel of their own part, never from a detected mark, so
+nothing crosses a join and no whisker or stripe is smeared.
+- *Rejected:* filling from the part's dominant colour. In a cat ear that is the
+  pink inner ear, which flooded the orange rim.
+
+**UV fixes behind visible "ink".** Dashes on the sides of heads were not ink:
+rim vertices half a pixel outside the drawn region took the part's far-away
+representative UV, so their triangles swept across the face texture. Rim
+vertices within 1.5 analysis px count as drawn, and hidden (completed or
+buried) front vertices take the UV of the nearest drawn pixel of the same part
+and colour. That pixel is local, so nothing sweeps, and it is never an eye or
+a neighbour's colour.
+
+**Default triangle budget: 11,000 (medium; user decision).** Low and high
+are unchanged (30,000 and 250,000). Low now allows more triangles than medium;
+see CURRENT_STATE. Over the budget, builds coarsen instead of failing:
+- `convert` lowers the inflate resolution or the sphere/ellipsoid/lathe/tube
+  segments, and records a `triangle-budget` repair. Tubes keep a multiple of 4
+  segments, because other counts leave the caps open.
+- Anatomy steps the per-part resolution down from 14 until a calibrated
+  estimate (×1.25) fits. Separate small marks are taken out of its budget
+  first. A rebuild remains as a fallback.
+- Multipart rebuilds each part at its own count scaled by a single ratio.
+- *Rejected:* an area-proportional share, which starved small leaves and stems.
+- Every gallery item now builds at or under 11,000 triangles. The fallbacks
+  match those before the change.
+
+**Speed.** On `anatomy:build-probe` (NolanPC, desktop), the median for built
+animals is about 370 ms, against about 345 ms before. The 260 ms budget above
+was already exceeded before this change.

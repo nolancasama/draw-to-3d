@@ -179,34 +179,46 @@ export function tryMultipart(req: ConvertRequest, category: CategoryDefinition, 
     const fg = Uint8Array.from(field.value, v => v >= field.iso ? 1 : 0);
     const plans = segmentParts(image, fg, category.structure, bodyChain.map(c => c.method));
     if (!plans) return null;
-    const built: BuiltPart[] = [];
-    const inferred: string[] = [];
+    const inputs = plans.map((plan) => crop(image, plan));
+    // Over the triangle budget, every part is rebuilt with its own count scaled by the same ratio,
+    // so each part coarsens itself rather than the whole falling back.
+    let shares: number[] | null = null, built: BuiltPart[] = [], inferred: string[] = [];
     let vertices = 0, triangles = 0, contours = 0;
-    for (const plan of plans) {
-      const input = crop(image, plan);
-      let part: BuiltPart | null = null;
-      const methods = preserveDrawing && plan.role === 'stem' ? ['inflate' as const, ...plan.methods.filter(m => m !== 'inflate')] : plan.methods;
-      for (const method of methods) {
-        const step = plan.role === 'body' ? bodyChain.find(c => c.method === method) ?? { method } : {
-          method, params: method === 'lathe' ? { axis: plan.role === 'stem' ? 'principal' : 'vertical', hollow: false } :
-            method === 'inflate' && plan.role === 'leaf' ? { thickness: 0.18 } : method === 'inflate' && plan.role === 'stem' ? { thickness: 1 } :
-            method === 'ellipsoid' ? { axis: 'vertical', profile: 'fitted' } : {},
-        } as MethodStep;
-        let settings = settingsForPart(step, plan.role === 'body' ? category : null);
-        settings = { ...settings, material: { ...settings.material, densityKgPerM3: category.densityKgPerM3 ?? s.material.densityKgPerM3 },
-          extraction: { ...settings.extraction, backgroundKey: null }, repairs: { ...settings.repairs, fillEnclosedRegions: true } };
-        const r = convert({ drawing: input.image, settings, debug: req.debug }, preserveDrawing && method === 'inflate');
-        if (r.ok && r.parts.length === 1 && r.texture && r.properties && r.parts[0].properties.volume.available) {
-          part = { plan, result: r, settings, x: input.x, y: input.y }; break;
+    for (let pass = 0; pass < 2; pass++) {
+      built = []; inferred = []; vertices = 0; triangles = 0; contours = 0;
+      for (const [n, plan] of plans.entries()) {
+        const input = inputs[n];
+        const share = shares ? shares[n] : Infinity;
+        let part: BuiltPart | null = null;
+        const methods = preserveDrawing && plan.role === 'stem' ? ['inflate' as const, ...plan.methods.filter(m => m !== 'inflate')] : plan.methods;
+        for (const method of methods) {
+          const step = plan.role === 'body' ? bodyChain.find(c => c.method === method) ?? { method } : {
+            method, params: method === 'lathe' ? { axis: plan.role === 'stem' ? 'principal' : 'vertical', hollow: false } :
+              method === 'inflate' && plan.role === 'leaf' ? { thickness: 0.18 } : method === 'inflate' && plan.role === 'stem' ? { thickness: 1 } :
+              method === 'ellipsoid' ? { axis: 'vertical', profile: 'fitted' } : {},
+          } as MethodStep;
+          let settings = settingsForPart(step, plan.role === 'body' ? category : null);
+          settings = { ...settings, material: { ...settings.material, densityKgPerM3: category.densityKgPerM3 ?? s.material.densityKgPerM3 },
+            extraction: { ...settings.extraction, backgroundKey: null }, repairs: { ...settings.repairs, fillEnclosedRegions: true },
+            limits: { ...settings.limits, maxTriangles: Math.min(settings.limits.maxTriangles, share) } };
+          const r = convert({ drawing: input.image, settings, debug: req.debug }, preserveDrawing && method === 'inflate');
+          if (r.ok && r.parts.length === 1 && r.texture && r.properties && r.parts[0].properties.volume.available) {
+            part = { plan, result: r, settings, x: input.x, y: input.y }; break;
+          }
+          inferred.push(`${plan.role}: ${method} could not produce one valid solid; tried another method.`);
         }
-        inferred.push(`${plan.role}: ${method} could not produce one valid solid; tried another method.`);
+        if (!part) return null;
+        vertices += part.result.diagnostics.stats.vertices; triangles += part.result.diagnostics.stats.triangles;
+        contours += part.result.diagnostics.stats.contourPointsSimplified;
+        if (contours > s.limits.maxContourPoints) return null;
+        built.push(part);
       }
-      if (!part) return null;
-      vertices += part.result.diagnostics.stats.vertices; triangles += part.result.diagnostics.stats.triangles;
-      contours += part.result.diagnostics.stats.contourPointsSimplified;
-      if (triangles > s.limits.maxTriangles || contours > s.limits.maxContourPoints) return null;
-      built.push(part);
+      if (triangles <= s.limits.maxTriangles) break;
+      if (shares) return null;
+      const ratio = 0.95 * s.limits.maxTriangles / triangles;
+      shares = built.map((p) => Math.max(1, Math.floor(p.result.diagnostics.stats.triangles * ratio)));
     }
+    if (triangles > s.limits.maxTriangles) return null;
     assemble(built, image, s.metersPerPixel, preserveDrawing);
     const texture = atlas(built, s.limits.maxInputPixels);
     if (!texture) return null;

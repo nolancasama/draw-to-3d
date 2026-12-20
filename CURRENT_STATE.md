@@ -6,7 +6,10 @@
 - Phase 3, anatomical multipart reconstruction for quadrupeds: landed
   2026-12-19 (DESIGN_DECISIONS 2026-12-19). Rebuilt 2026-12-20 as independent
   part volumes with inferred hidden contours and local joint collars
-  (DESIGN_DECISIONS 2026-12-20). Not integrated into Magic Stationery.
+  (DESIGN_DECISIONS 2026-12-20). Later on 2026-12-20: construction-ink
+  cleanup, independent tapered ears, pressed (not filleted) contacts and an
+  11,000-triangle default budget (DESIGN_DECISIONS "Construction-ink
+  cleanup..."). Not integrated into Magic Stationery.
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -45,24 +48,33 @@ blocked in this execution environment).
   - `input.ts`: analysis masks. Includes open-stroke bridging (`bridge.ts`)
     and wider gap closing for open outlines.
   - `analyze.ts`: segmentation and labelling into an `AnatomyLayout`, the seam
-    between analysis and building (`layout.ts`). Cues are ink-enclosed regions,
-    each split again at its own constrictions, plus a width-profile neck finder
-    (`neck.ts`).
+    between analysis and building (`layout.ts`). Cues are ink-enclosed regions
+    (paper holes; in a coloured drawing, its dark drawn lines), each split
+    again at its own constrictions, plus a width-profile neck finder
+    (`neck.ts`). Front-view ears may droop beside the head.
   - `analyzeAnatomyDetailed` gives the reason when segmentation gives up.
   - `volumes.ts` + `build.ts`: each labelled part is an independent closed
     inflated mesh with a cropped local thickness field. Head, torso and neck
     cuts receive tangent-following Hermite completion inside the drawn
     silhouette (35% added-area cap); appendages extend into their parent.
-    Local flare collars carry own/parent skin weights; the rest follows its
-    own bone. Near/far placement uses rigid mesh offsets. Hidden far legs use
+    Parts meet as pressed volumes (small geometric flare, CONTACT_FLARE);
+    skin collars carry own/parent weights; the rest follows its own bone.
+    Ears are tapered closed volumes; side-view ears stand apart in depth and
+    are sunk into the curved head. Near/far placement uses rigid mesh offsets. Hidden far legs use
     the same part builder. `joints.ts` bounds collar movement at rig limits.
     `thickness.ts` retains role proportions and texture cleanup lookups only.
   - Debug anatomy includes completed/extended outlines with inferred-point
     flags and joint blend radii. Rig parts expose blend radii in metres.
-  - Texture: the outer outline and the join lines are recoloured with the
-    interior colour (eyes and markings kept); each part's unseen side takes its
-    own representative colour. Hidden added areas use that colour on both
-    sides, so a torso completed behind a head cannot borrow its face.
+  - Texture: join lines are found at texture resolution by colour near the
+    seams (`eraseBoundaryInk`) and the outer outline is recoloured
+    (`eraseOutlineInk`); both fill from the same part's clean pixels, never
+    from marks, so eyes, whiskers, stripes and inner ears stay unsmeared. Each
+    part's unseen side takes its own representative colour; hidden front areas
+    take the nearest drawn pixel of the same part and colour (no UV sweeps,
+    never a neighbour's face).
+  - Triangle budget: medium default 11,000. `convert`, anatomy and multipart
+    coarsen to fit it (a `triangle-budget` repair is recorded) rather than
+    fail.
   - Below confidence 0.5, or on any failure, the result falls back to the
     organic single body with ANATOMY_FALLBACK and the reason.
   - Bird, fish, serpentine, upright, elephant and insect report
@@ -91,7 +103,10 @@ blocked in this execution environment).
     labelled body / face / fragment.
 
 ## Tests (2026-12-20, NolanPC)
-- `npm run test:engine`: 251 unit tests pass (from PowerShell). Among them:
+- `npm run test:engine`: 256 unit tests pass (from PowerShell). Among them:
+  - lined cat and dog: both ears survive as tapered/flat closed volumes with
+    buried roots; construction lines leave the texture while eyes, whiskers,
+    stripes, inner ears and a muzzle stay; the 11,000 budget holds;
   - cat and dog, front and side: head and torso are separate closed round
     volumes, both completed behind the overlap; the drawn silhouette is kept;
     no floating parts; the hidden area never takes the face's colour; collars
@@ -101,8 +116,9 @@ blocked in this execution environment).
 - Browser: `npm run e2e` passes 30/30 on a GTX 1080 (hardware). This
   includes `tests/e2e/anatomy.spec.ts` with the pose preview test.
   `tests/visual/anatomy.spec.ts` captures evidence to `test-results/evidence/`:
-  angles, Volumes, Exploded, Joints, the hidden-contour overlay and each pose.
-  It was reviewed by eye; there is no pixel diff.
+  angles, Volumes, Exploded, Joints, the hidden-contour overlay and each pose
+  (now including `anatomy-lined-cat` and `anatomy-lined-dog`). It was
+  reviewed by eye; there is no pixel diff.
 
 ## Known issues / limits
 - Real drawings: 13 of 24 held-out whole animals build anatomically. The rest
@@ -113,12 +129,18 @@ blocked in this execution environment).
 - Speed (`anatomy:build-probe`, i7-6700K):
   - median 200 ms over all 57 probe drawings, 902 ms at most (the first item
     includes warm-up);
-  - drawings that build as animals: median 361 ms, against about 180 ms for
-    the one-body build;
+  - drawings that build as animals: median about 370 ms (about 345 ms
+    before the ink/ear/budget change), against about 180 ms for the one-body
+    build;
   - not yet measured on an N100.
-- A front-view head meets the torso with a visible crease and a faint seam.
-  This is intended: they are two volumes. The collar widens only well inside
-  the silhouette.
+- Heads, ears and limbs meet their parent with a visible crease. This is
+  intended: they are separate rounded volumes pressed together.
+- The low quality preset (30,000 triangles) now allows more than medium
+  (11,000).
+- Tube methods built with a segment count that is not a multiple of 4 leave
+  open caps. The budget coarsening avoids this; user-set counts do not.
+- Ink cleanup is tuned on dark lines (luminance < 85 for segmentation). Lines
+  drawn in a light colour on a dark fill are not used to separate parts.
 - Legs drawn as single pen lines stay pen-line thin (faithful to the drawing).
 - Parts overlap at local joints; aggregate volume/mass/COM/inertia are
   unavailable to avoid double-counting (individual closed parts are measured).

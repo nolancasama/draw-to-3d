@@ -6,6 +6,15 @@ import type { RasterImage } from '../types';
 import type { AnatomyLayout, LayoutPart } from './layout';
 import { ROLE_DEPTH } from './thickness';
 
+/**
+ * Geometric contact flare as a share of the blend radius. Parts meet as two independently rounded
+ * volumes pressed together: their intersection leaves a natural crease. A large fillet melted the
+ * head into the torso, so only a slight thickening remains; the skin collar (articulation) is unchanged.
+ */
+export const CONTACT_FLARE = 0.12;
+/** Ear root half-depth as a share of the half root width; tip keeps EAR_TIP of it. */
+export const EAR_ROOT_DEPTH = 0.5, EAR_TIP = 0.3, EAR_MAX_LENGTH_SHARE = 0.35, EAR_MAX_INSCRIBED_SHARE = 0.75;
+
 export interface PartVolume {
   rings: Float64Array[];
   mode: 'completed' | 'extended' | 'drawn';
@@ -25,6 +34,12 @@ export interface PartVolume {
   collarWeightAt: (x: number, y: number) => number;
   isDrawnAt: (x: number, y: number) => boolean;
   representativeUV: (texture: RasterImage) => [number, number] | null;
+  /**
+   * UV for a front point outside the drawn region (completed or buried): the nearest drawn pixel of this
+   * part, clear of its edge. Local, so its triangles never sweep across the face texture, and always
+   * this part's own drawing, never a neighbour's.
+   */
+  hiddenUVAt: (x: number, y: number, texture: RasterImage) => [number, number] | null;
 }
 
 interface Crop { x: number; y: number; width: number; height: number }
@@ -286,7 +301,11 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   const extend = (): 'extended' | 'drawn' => {
     mask.set(drawn);
     const fromOwn = squaredDistance(drawn, W, H), reach2 = (1.5 * inscribedRadius) ** 2;
-    for (let i = 0; i < N; i++) if (!drawn[i] && (part.parent ? parent[i] : neighbour[i]) && fromOwn[i] <= reach2) mask[i] = 1;
+    // An ear's root wedges into the thick middle of the head: near the head's outline the head is thin
+    // and a buried root running along it would poke out of its side.
+    const silhouette = part.role === 'ear' ? distance(allowed, W, H) : null;
+    for (let i = 0; i < N; i++) if (!drawn[i] && (part.parent ? parent[i] : neighbour[i]) && fromOwn[i] <= reach2
+      && (!silhouette || silhouette[i] >= 0.8 * Math.sqrt(fromOwn[i]))) mask[i] = 1;
     for (let i = 0; i < N; i++) if (mask[i] && !drawn[i]) return 'extended';
     return 'drawn';
   };
@@ -306,7 +325,8 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     }
   };
   // The collar is a joint fillet, not a guessed contour: it is outside the 35% completion budget.
-  flare();
+  // Ears are thin, pointed volumes: a widened collar would turn their root into a cone of head.
+  if (CONTACT_FLARE > 0 && part.role !== 'ear') flare();
   const rings = ringsOf(mask, crop, scale);
   if (!rings.length) return `The ${part.id} volume has no closed outline.`;
   const dist = distance(mask, W, H), ownDist = distance(drawn, W, H);
@@ -336,6 +356,31 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     openDist = Float32Array.from(d2, Math.sqrt);
   }
   const k = ROLE_DEPTH[part.role] ?? 0.8;
+  // An ear is its own closed volume, tapered from a thick root to a thin rounded tip, rather than a
+  // uniformly thin sheet: its depth follows the distance from the pivot along the ear's axis.
+  let earRoot = 0, earLength = 1;
+  if (part.role === 'ear') {
+    const main = part.cuts[0];
+    let cut = 0;
+    if (main) for (let i = 2; i < main.length; i += 2) cut += Math.hypot(main[i] - main[i - 2], main[i + 1] - main[i - 1]);
+    const rootHalf = Math.max(inscribedRadius, cut / scale / 2);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (drawn[y * W + x]) {
+      const along = ((x + crop.x + 0.5) * scale - part.pivot[0]) * part.axis[0] + ((y + crop.y + 0.5) * scale - part.pivot[1]) * part.axis[1];
+      earLength = Math.max(earLength, along / scale);
+    }
+    earRoot = Math.min(EAR_ROOT_DEPTH * rootHalf, EAR_MAX_INSCRIBED_SHARE * inscribedRadius, EAR_MAX_LENGTH_SHARE * earLength);
+  }
+  /** Rounded cross-section height (analysis px) at distance d from the edge, local radius r. */
+  const profile = (xDoc: number, yDoc: number, d: number, r: number): number => {
+    const lens = Math.sqrt(Math.max(0, 2 * r * d - d * d));
+    if (!earRoot) return k * lens;
+    const along = ((xDoc - part.pivot[0]) * part.axis[0] + (yDoc - part.pivot[1]) * part.axis[1]) / scale;
+    const t = Math.max(0, Math.min(1, along / earLength));
+    // The buried root narrows inside the head, so its end never pokes out of the head's side.
+    const buried = along < 0 ? Math.max(0.45, 1 + along / (1.6 * Math.max(1, inscribedRadius))) : 1;
+    const depth = Math.min(earRoot * (1 - (1 - EAR_TIP) * t) * buried, 0.9 * r);
+    return depth * lens / r;
+  };
   const coords = (x: number, y: number): [number, number] => [x / scale - crop.x, y / scale - crop.y];
   const cell = (x: number, y: number) => {
     const [ax, ay] = coords(x, y), xx = Math.floor(ax), yy = Math.floor(ay);
@@ -354,12 +399,16 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     if (openDist && parentDistance && sample(parentDistance, W, H, ax, ay) <= blendRadius) d = Math.max(d, sample(openDist, W, H, ax, ay));
     const r = Math.max(sample(radius, W, H, ax, ay), 0.5);
     d = Math.min(r, d);
-    const base = k * Math.sqrt(Math.max(0, 2 * r * d - d * d));
-    const flare = blendRadius * 0.5 * collarWeightAt(x, y) * Math.min(1, Math.max(0, dDoc / scale));
+    const base = profile(x, y, d, r);
+    const flare = blendRadius * CONTACT_FLARE * collarWeightAt(x, y) * Math.min(1, Math.max(0, dDoc / scale));
     return (base + flare) * scale * metersPerPixel;
   };
   const inferred = new Uint8Array(rings[0].length / 2);
-  const isDrawnAt = (x: number, y: number): boolean => { const i = cell(x, y); return i >= 0 && drawn[i] !== 0; };
+  // The traced outline runs half a pixel outside the drawn pixels in places. Treat that rim as drawn:
+  // a rim vertex given the far-away representative UV makes its triangles sweep across the face
+  // texture (the eye and whiskers as dashes on the side of the head).
+  const toDrawn = squaredDistance(drawn, W, H);
+  const isDrawnAt = (x: number, y: number): boolean => { const i = cell(x, y); return i >= 0 && toDrawn[i] <= 2.25; };
   // Ring points fall halfway between pixels; test a one-pixel neighbourhood on the drawn side.
   for (let i = 0; i < inferred.length; i++) {
     const x = rings[0][2 * i], y = rings[0][2 * i + 1];
@@ -377,8 +426,9 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     const r = Math.max(radius[i], 0.5), parentD = parentDistance?.[i] ?? Infinity;
     const d = Math.min(r, openDist && parentD <= blendRadius ? Math.max(dist[i], openDist[i]) : dist[i]);
     const t = blendRadius ? Math.max(0, 1 - parentD / blendRadius) : 0;
-    const flare = blendRadius * 0.5 * t * t * (3 - 2 * t) * Math.min(1, dist[i]);
-    halfDepth = Math.max(halfDepth, (k * Math.sqrt(Math.max(0, 2 * r * d - d * d)) + flare) * scale * metersPerPixel);
+    const flare = blendRadius * CONTACT_FLARE * t * t * (3 - 2 * t) * Math.min(1, dist[i]);
+    const px = (i % W + crop.x + 0.5) * scale, py = (Math.floor(i / W) + crop.y + 0.5) * scale;
+    halfDepth = Math.max(halfDepth, (profile(px, py, d, r) + flare) * scale * metersPerPixel);
   }
   const representativeUV = (texture: RasterImage): [number, number] | null => {
     const bins = new Map<number, { count: number; x: number; y: number; depth: number }>();
@@ -396,8 +446,41 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     const best = [...bins.values()].sort((a, b) => b.count - a.count || b.depth - a.depth)[0];
     return best ? [(best.x + 0.5) / texture.width, (best.y + 0.5) / texture.height] : null;
   };
+  // Nearest drawn pixel of the part's own colour (clear of its edge, never an eye or stripe) for every
+  // crop pixel: multi-source BFS, built once per texture.
+  let nearestDrawn: Int32Array | null = null, nearestFor: RasterImage | null = null;
+  const nearestOf = (texture: RasterImage): Int32Array => {
+    if (nearestDrawn && nearestFor === texture) return nearestDrawn;
+    const rep = representativeUV(texture), d = texture.data, TW = texture.width, TH = texture.height;
+    const at = (i: number) => 4 * (Math.max(0, Math.min(TH - 1, Math.floor((Math.floor(i / W) + crop.y + 0.5) * scale))) * TW
+      + Math.max(0, Math.min(TW - 1, Math.floor((i % W + crop.x + 0.5) * scale))));
+    const rp = rep ? 4 * (Math.min(TH - 1, Math.floor(rep[1] * TH)) * TW + Math.min(TW - 1, Math.floor(rep[0] * TW))) : -1;
+    const own = (i: number) => rp < 0 || Math.abs(d[at(i)] - d[rp]) + Math.abs(d[at(i) + 1] - d[rp + 1]) + Math.abs(d[at(i) + 2] - d[rp + 2]) < 60;
+    const near = new Int32Array(N).fill(-1), bfs = new Int32Array(N);
+    let qh = 0, qt = 0;
+    for (const strict of [true, false]) {
+      for (let i = 0; i < N; i++) if (drawn[i] && (!strict || (ownDist[i] >= 2 && own(i)))) { near[i] = i; bfs[qt++] = i; }
+      if (qt) break;
+    }
+    while (qh < qt) {
+      const i = bfs[qh++], x = i % W;
+      for (const j of [x ? i - 1 : -1, x + 1 < W ? i + 1 : -1, i - W, i + W]) {
+        if (j < 0 || j >= N || near[j] >= 0) continue;
+        near[j] = near[i]; bfs[qt++] = j;
+      }
+    }
+    nearestFor = texture;
+    return (nearestDrawn = near);
+  };
+  const hiddenUVAt = (x: number, y: number, texture: RasterImage): [number, number] | null => {
+    const [ax, ay] = coords(x, y);
+    const c = Math.max(0, Math.min(H - 1, Math.floor(ay))) * W + Math.max(0, Math.min(W - 1, Math.floor(ax)));
+    const n = nearestOf(texture)[c];
+    if (n < 0) return null;
+    return [((n % W + crop.x + 0.5) * scale) / texture.width, ((Math.floor(n / W) + crop.y + 0.5) * scale) / texture.height];
+  };
   return {
-    rings, mode, inferred, crop: { ...crop, scale, mask, drawn, dist, radius }, inscribedRadius, blendRadius, halfDepth,
+    rings, mode, inferred, hiddenUVAt, crop: { ...crop, scale, mask, drawn, dist, radius }, inscribedRadius, blendRadius, halfDepth,
     heightAt: height, localHalfDepthAt: (x, y) => {
       const i = cell(x, y);
       if (i < 0 || !mask[i]) return 0;

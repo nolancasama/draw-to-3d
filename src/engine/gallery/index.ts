@@ -503,6 +503,36 @@ function addAnatomyGallery(add: (it: GalleryItem) => void): void {
       [P(365, 165), P(355, 120), P(395, 165)],
     ]));
 
+  // Coloured animals whose parts are separated by drawn black construction lines: two small
+  // ears each, inner-ear marks, whiskers, stripes. The lines must leave the texture; the marks stay.
+  const LINE = 6;
+  register('anatomy-lined-cat', 'Anatomy: lined cat, two ears',
+    'Right-facing orange cat: black lines between head, body, two small ears, legs and tail; stripes, inner ears and whiskers.', 'cat', [
+      polygon([P(215, 340), P(245, 340), P(245, 450), P(215, 450)], ORANGE, BLACK, LINE),
+      polygon([P(350, 340), P(380, 340), P(380, 450), P(350, 450)], ORANGE, BLACK, LINE),
+      polygon([P(190, 300), P(150, 280), P(125, 240), P(116, 196), P(138, 194), P(148, 234), P(170, 262), P(195, 278)], ORANGE, BLACK, LINE),
+      polygon([P(170, 300), P(185, 270), P(230, 255), P(340, 255), P(390, 268), P(405, 295), P(400, 340), P(375, 370),
+        P(205, 370), P(178, 345)], ORANGE, BLACK, LINE),
+      polygon([P(404, 212), P(410, 148), P(448, 192)], ORANGE, BLACK, LINE),
+      polygon([P(452, 190), P(486, 150), P(494, 214)], ORANGE, BLACK, LINE),
+      polygon([P(414, 196), P(416, 170), P(432, 192)], PINK),
+      polygon([P(468, 190), P(482, 172), P(484, 198)], PINK),
+      ellipse(450, 245, 58, 54, ORANGE, BLACK, LINE),
+      ellipse(468, 232, 6, 8, BLACK), polygon([P(494, 250), P(504, 250), P(499, 258)], PINK),
+      stroke([P(480, 262), P(500, 258)], 2), stroke([P(480, 268), P(500, 270)], 2),
+      stroke([P(282, 262), P(276, 305)], 8, BROWN), stroke([P(322, 262), P(316, 305)], 8, BROWN),
+    ]);
+  register('anatomy-lined-dog', 'Anatomy: lined front dog, two ears',
+    'Front-facing brown dog: black lines between head, body, two drooping ears and legs; cream muzzle, eyes and nose.', 'dog', [
+      polygon([P(250, 420), P(282, 420), P(282, 500), P(250, 500)], BROWN, BLACK, LINE),
+      polygon([P(318, 420), P(350, 420), P(350, 500), P(318, 500)], BROWN, BLACK, LINE),
+      polygon([P(255, 270), P(345, 270), P(380, 320), P(385, 390), P(365, 430), P(235, 430), P(215, 390), P(220, 320)], BROWN, BLACK, LINE),
+      ellipse(228, 215, 24, 52, BROWN, BLACK, LINE, 0.35),
+      ellipse(372, 215, 24, 52, BROWN, BLACK, LINE, -0.35),
+      ellipse(300, 205, 72, 66, BROWN, BLACK, LINE),
+      ellipse(300, 235, 32, 22, CREAM), ellipse(275, 195, 7, 8, BLACK), ellipse(325, 195, 7, 8, BLACK), ellipse(300, 225, 10, 7, BLACK),
+    ]);
+
   // A 3 px break between round caps at the top of the torso is within the
   // assisted close-gaps repair; the remaining closed regions stay unambiguous.
   const gappyTorso = [P(280, 225), ...torso.slice(3), ...torso.slice(0, 3), P(270, 225)];

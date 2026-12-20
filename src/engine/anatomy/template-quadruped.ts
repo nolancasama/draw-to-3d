@@ -86,7 +86,13 @@ export function labelQuadruped(regions: Region[], contact: Uint32Array): Templat
   if (legs.length < 2) notes.push('Fewer than two legs could be distinguished reliably.');
   if (head) {
     const extras = regions.filter(r => !assignments.has(r.label) && attached(head!, r));
-    const ears = extras.filter(r => r.y < head!.y - h(head!) * 0.18 && r.area < head!.area * 0.5)
+    // Ears stand on top of the head or, in a front view, droop at its sides: small, clearly
+    // off-centre sideways, and not reaching below the head. (A side view's forward region is a muzzle.)
+    const above = (r: Region) => r.y < head!.y - h(head!) * 0.18;
+    const beside = (r: Region) => view === 'front' && Math.abs(r.x - head!.x) > w(head!) * 0.3 && r.y < head!.maxY
+      && contact[r.label * side + head!.label] > contact[r.label * side + torso.label] && r.area < head!.area * 0.35;
+    const ears = extras.filter(r => (above(r) || beside(r)) && r.area < head!.area * 0.5)
+      .sort((a, b) => b.area - a.area || a.label - b.label).slice(0, 2)
       .sort((a, b) => a.x - b.x || a.label - b.label);
     for (let i = 0; i < Math.min(2, ears.length); i++) {
       const suffix = view === 'front' ? (i === 0 ? 'left' : 'right') : (i === 0 ? 'near' : 'far');

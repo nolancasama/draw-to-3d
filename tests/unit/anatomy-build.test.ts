@@ -4,6 +4,7 @@ import { codes, item, sameBytes, settingsFor } from './helpers';
 import { reconstruct } from '../../src/engine/reconstruct';
 import type { AnatomyPart, ConversionResult, DrawingDocument, MeshPart, Vec3 } from '../../src/engine/types';
 import { createDocument } from '../../src/engine/raster/rasterize';
+import { defaultSettings } from '../../src/engine/settings';
 import { buildAnatomy } from '../../src/engine/anatomy/build';
 import type { AnatomyLayout, LayoutPart } from '../../src/engine/anatomy/layout';
 import { labelComponents } from '../../src/engine/pipeline/mask';
@@ -421,6 +422,84 @@ describe('anatomical build', () => {
     expect(r.reconstruction?.anatomy).toBe('unsupported');
     expect(codes(r)).toContain('ANATOMY_NOT_AVAILABLE');
   }, 60_000);
+
+  test('lined cat and dog: both drawn ears are independent, tapered, embedded volumes', () => {
+    for (const id of ['anatomy-lined-cat', 'anatomy-lined-dog']) {
+      const r = run(id), a = r.anatomy!;
+      expect(r.reconstruction?.anatomy, id).toBe('built');
+      const ears = a.parts.filter((p) => p.role === 'ear');
+      expect(ears.length, `${id}: both drawn ears survive`).toBe(2);
+      const head = meshFor(r, a.parts.find((p) => p.role === 'head')!);
+      for (const ear of ears) {
+        const m = meshFor(r, ear), b = m.properties.bounds;
+        expect(m.validation.closed && m.validation.manifold && m.validation.outwardOriented, `${id} ${ear.id} closed`).toBe(true);
+        const depth = b.max[2] - b.min[2], span = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]);
+        // A volume, not a sheet; not a ball either.
+        expect(depth / span, `${id} ${ear.id} depth`).toBeGreaterThan(0.15);
+        expect(depth / span, `${id} ${ear.id} not spherical`).toBeLessThan(0.65);
+        // Thick root, thin tip: depth of the third nearest the pivot against the third farthest from it.
+        const n = m.positions.length / 3, d = (v: number) => Math.hypot(m.positions[3 * v] - ear.pivot[0], m.positions[3 * v + 1] - ear.pivot[1]);
+        const order = Array.from({ length: n }, (_, v) => v).sort((p, q) => d(p) - d(q));
+        const zSpan = (vs: number[]) => Math.max(...vs.map((v) => m.positions[3 * v + 2])) - Math.min(...vs.map((v) => m.positions[3 * v + 2]));
+        // A pointed cat ear tapers to its tip; a drooping dog ear is a flat lobe, well thinner than the head.
+        if (id === 'anatomy-lined-cat') expect(zSpan(order.slice(-Math.floor(n / 6))), `${id} ${ear.id} tapers`).toBeLessThan(0.8 * zSpan(order.slice(0, Math.floor(n / 3))));
+        else expect(depth, `${id} ${ear.id} flatter than the head`).toBeLessThan(0.5 * (head.properties.bounds.max[2] - head.properties.bounds.min[2]));
+        // The root is buried in the head: the pivot lies within the head's bounds.
+        const hb = head.properties.bounds;
+        expect(ear.pivot[1] <= hb.max[1] && ear.pivot[1] >= hb.min[1], `${id} ${ear.id} root in head`).toBe(true);
+      }
+      if (id === 'anatomy-lined-cat') {
+        // Side view: near and far ears stand apart on the round head.
+        const z = ears.map((e) => { const b = meshFor(r, e).properties.bounds; return (b.max[2] + b.min[2]) / 2; });
+        expect(Math.abs(z[0] - z[1]), 'ears apart in depth').toBeGreaterThan(0.2 * (head.properties.bounds.max[2] - head.properties.bounds.min[2]));
+      }
+    }
+  }, 120_000);
+
+  test('lined animals: construction lines leave the texture; eyes, whiskers, stripes and inner ears stay', () => {
+    const sum = (t: { width: number; data: Uint8ClampedArray | Uint8Array }, x: number, y: number) => {
+      let best = Infinity;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const p = 4 * ((y + dy) * t.width + x + dx); best = Math.min(best, t.data[p] + t.data[p + 1] + t.data[p + 2]);
+      }
+      return best;
+    };
+    const darkShare = (id: string) => {
+      const t = run(id).texture!, plain = run(id, { anatomy: 'off' }).texture!;
+      let before = 0, after = 0;
+      for (let i = 0; i < t.data.length; i += 4) {
+        if (plain.data[i] + plain.data[i + 1] + plain.data[i + 2] < 150) before++;
+        if (t.data[i] + t.data[i + 1] + t.data[i + 2] < 150) after++;
+      }
+      return { t, share: after / before };
+    };
+    const cat = darkShare('anatomy-lined-cat');
+    expect(cat.share, 'cat lines removed').toBeLessThan(0.15);
+    expect(sum(cat.t, 468, 232), 'cat eye').toBeLessThan(150);
+    expect(sum(cat.t, 490, 260), 'cat whisker').toBeLessThan(300);
+    const stripe = cat.t.data.slice(4 * (285 * cat.t.width + 279), 4 * (285 * cat.t.width + 279) + 3);
+    expect(stripe[0] < 180 && stripe[2] < 80, 'cat stripe').toBe(true);
+    const pink = cat.t.data.slice(4 * (186 * cat.t.width + 421), 4 * (186 * cat.t.width + 421) + 3);
+    expect(pink[0] > 200 && pink[2] > 140, 'inner ear').toBe(true);
+    // The head/body and ear/head lines: where they were drawn, the surface takes the part colour.
+    for (const [x, y] of [[412, 240], [430, 196], [470, 192], [370, 272]]) expect(sum(cat.t, x, y), `cat line at ${x},${y}`).toBeGreaterThan(300);
+    const dog = darkShare('anatomy-lined-dog');
+    expect(dog.share, 'dog lines removed').toBeLessThan(0.3);
+    for (const [x, y] of [[275, 195], [325, 195], [300, 225]]) expect(sum(dog.t, x, y), `dog face ${x},${y}`).toBeLessThan(150);
+    const muzzle = dog.t.data.slice(4 * (243 * dog.t.width + 300), 4 * (243 * dog.t.width + 300) + 3);
+    expect(muzzle[0] > 220 && muzzle[2] > 160, 'cream muzzle').toBe(true);
+  }, 120_000);
+
+  test('the default triangle budget is 11,000; animals and fine meshes coarsen to fit it', () => {
+    expect(defaultSettings().limits.maxTriangles).toBe(11000);
+    for (const id of ['anatomy-outline-dog', 'anatomy-lined-cat', 'qd-banana-1']) {
+      const r = run(id), tris = r.parts.reduce((s, p) => s + p.indices.length / 3, 0);
+      expect(r.ok, id).toBe(true);
+      expect(tris, id).toBeLessThanOrEqual(11000);
+      if (id.startsWith('anatomy')) expect(r.reconstruction?.anatomy, id).toBe('built');
+    }
+    expect(run('qd-banana-1').diagnostics.repairs.some((x) => x.kind === 'triangle-budget')).toBe(true);
+  }, 120_000);
 
   test('engine data carries the rig and part ids; output is deterministic', () => {
     const a = run('anatomy-front-cat'), b = run('anatomy-front-cat');

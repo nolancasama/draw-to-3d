@@ -3,7 +3,7 @@
 import { test } from '@playwright/test';
 import { lab, openLab } from '../e2e/lab';
 
-const ITEMS = ['anatomy-outline-dog', 'anatomy-filled-cat', 'anatomy-front-cat', 'anatomy-decorated-dog', 'anatomy-oversized-head', 'qd-horse-1'];
+const ITEMS = ['anatomy-outline-dog', 'anatomy-filled-cat', 'anatomy-front-cat', 'anatomy-decorated-dog', 'anatomy-oversized-head', 'anatomy-lined-cat', 'anatomy-lined-dog', 'qd-horse-1'];
 const VIEWS = ['iso', 'front', 'left', 'top'] as const;
 
 test('capture anatomy screenshots', async ({ page }) => {
