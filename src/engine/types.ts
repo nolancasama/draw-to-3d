@@ -27,8 +27,11 @@
  *   articulated/rig readiness). Additive: v2 consumers keep working.
  * 4 (2026-12-19): anatomical animals are one continuous skinned body (MeshPart.skin) plus any
  *   inferred far legs, instead of one mesh per part. Additive.
+ * 5 (2026-12-20): anatomical animals are independent closed volumes, one mesh per part, joined by
+ *   local flare collars (DESIGN_DECISIONS 2026-12-20). Additive: AnatomyDebug.volumes/joints,
+ *   AnatomyPart.blendRadius; every part mesh carries a skin (own bone, parent in its collar).
  */
-export const ENGINE_FORMAT_VERSION = 4;
+export const ENGINE_FORMAT_VERSION = 5;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -291,8 +294,8 @@ export interface MeshPart {
   anatomyId?: string;
   /**
    * Anatomical reconstruction only: per-vertex skinning, 4 influences per vertex. `joints` index
-   * ConversionResult.anatomy.parts; `weights` sum to 1. Present on the one continuous body mesh,
-   * whose drawn parts (head, legs, tail, ...) all bend from it.
+   * ConversionResult.anatomy.parts; `weights` sum to 1. v5: present on every anatomical part mesh;
+   * a vertex is weighted 1 to its own part except in the joint collar, where it blends to the parent.
    */
   skin?: { joints: Uint16Array; weights: Float32Array };
 }
@@ -385,6 +388,15 @@ export interface AnatomyDebug {
   decorations: { kind: 'eye' | 'marking'; box: [number, number, number, number] }[];
   /** Ink pixels removed from the texture because they were reconstructed as part boundaries. */
   boundaryInkPx: number;
+  /**
+   * v5, filled by the 3D build: the closed outline each part's volume was built from, document px.
+   * completed = hidden contour inferred across the cut (head, torso, neck); extended = drawn region
+   * buried into its parent (legs, tail, ears, muzzle); drawn = unchanged region.
+   * `inferred` has one flag per ring point: 1 where that point lies on an inferred (hidden) contour.
+   */
+  volumes?: { partId: string; mode: 'completed' | 'extended' | 'drawn'; ring: Float32Array; inferred: Uint8Array }[];
+  /** v5, filled by the 3D build: each joint's pivot and the radius of its local blend, document px. */
+  joints?: { partId: string; parentId: string; pivot: [number, number]; blendRadiusPx: number }[];
 }
 
 // ─── Anatomical reconstruction ──────────────────────────────────────────────
@@ -436,6 +448,8 @@ export interface AnatomyPart {
   method: ConversionMethod;
   /** 0..1, how sure the segmentation and labelling are about this part. */
   confidence: number;
+  /** v5: radius of the joint's local blend (flare collar) around the pivot, metres; 0 for the root. */
+  blendRadius?: number;
 }
 
 export interface AnatomyInfo {
