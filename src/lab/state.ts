@@ -22,6 +22,7 @@ export interface DebugOverlays {
   inkClasses: boolean;
   /** Where each volume's outline came from: blue hidden completion, orange buried overlap, purple fillet. */
   zones: boolean;
+  attachment: boolean;
   /** Drawn silhouette no part volume covers (magenta). */
   missing: boolean;
 }
@@ -39,7 +40,7 @@ export class LabState {
     tool: 'brush', color: [30, 30, 30, 255], width: 12, shapeFilled: true, fillTolerance: 32,
     grid: false, snap: false, gridSize: 25, symmetry: false,
   };
-  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false, volumes: false, inkClasses: false, zones: false, missing: false };
+  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false, volumes: false, inkClasses: false, zones: false, missing: false, attachment: false };
   autoConvert = true;
   /**
    * How the method is chosen. 'auto': from the category (the player's choice, else recognition);

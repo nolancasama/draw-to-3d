@@ -404,7 +404,8 @@ function inflateGrid(shape: ComponentShape, s: InflateSettings): number {
   for (let i = 0; i < r.length; i += 2) {
     minX = Math.min(minX, r[i]); maxX = Math.max(maxX, r[i]); minY = Math.min(minY, r[i + 1]); maxY = Math.max(maxY, r[i + 1]);
   }
-  return Math.max(2, Math.max(maxX - minX, maxY - minY) / Math.max(8, s.resolution));
+  // Settings validation keeps user resolutions at 8 or more; anatomy parts may coarsen to 4.
+  return Math.max(2, Math.max(maxX - minX, maxY - minY) / Math.max(4, s.resolution));
 }
 
 export const inflateMethod: ConversionMethodImpl<InflateSettings> = {

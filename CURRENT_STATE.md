@@ -12,8 +12,10 @@
   cleanup..."). Then six anatomy controls in the lab: ink removal,
   overlap, joint blending (a crease fillet), ear thickness, hidden completion
   and joint shading. Also ink-class and zone debug views, and a stage cache
-  (DESIGN_DECISIONS "Anatomy controls..."). Not integrated into Magic
-  Stationery.
+  (DESIGN_DECISIONS "Anatomy controls..."). Then (same day) resolution-
+  independent ink removal, paper for open-outline interiors, and three head
+  attachment controls (contract v7, DESIGN_DECISIONS "Resolution-independent
+  ink removal and head attachment"). Not integrated into Magic Stationery.
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -38,9 +40,11 @@ blocked in this execution environment).
 
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
-  `src/engine/types.ts`, contract version 6 (v6: `ConversionSettings.anatomy`
-  controls and their debug data; v5: independent volumes, debug contours
-  and collars; the four-influence skin remains additive).
+  `src/engine/types.ts`, contract version 7 (v7: head controls headBlend /
+  headForward / headOverlap and `AnatomyDebug.attachments`; v6:
+  `ConversionSettings.anatomy` controls and their debug data; v5: independent
+  volumes, debug contours and collars; the four-influence skin remains
+  additive). Saved settings without the v7 keys stay valid and take defaults.
   - Raster-first pipeline: mask → repairs → components → contours → simplify →
     earcut → method build.
   - Methods: extrude, bevel, sphere, ellipsoid, lathe (solid or hollow),
@@ -81,7 +85,18 @@ blocked in this execution environment).
     never a neighbour's face).
   - Triangle budget: medium default 11,000. `convert`, anatomy and multipart
     coarsen to fit it (a `triangle-budget` repair is recorded) rather than
-    fail.
+    fail. Anatomy: per-part resolution by size (head/torso/neck full, others
+    down to half), simplified outlines, resolution 4 to 48. Every fixture
+    builds anatomically from 3k triangles; larger budgets give finer parts
+    (lined cat: 3.7k/9.2k/17.9k/36k at 5k/11k/30k/80k).
+  - Texture cleanup is independent of the budget: the cleaned texture and ink
+    classes are cached without the triangle count and are byte-identical at
+    every budget. Open-outline parts (40% or more unpainted) get paper inside
+    instead of the bled ink colour.
+  - Head joint: own fillet (headBlend 10%), front-view forward depth offset
+    within a safe range that keeps it pressed in (headForward 25%; none in side
+    views), head/parent completion and minimum penetration (headOverlap 50%).
+    Neck-to-torso gets at least a moderate fillet (0.3).
   - Below confidence 0.5, or on any failure, the result falls back to the
     organic single body with ANATOMY_FALLBACK and the reason.
   - Bird, fish, serpentine, upright, elephant and insect report
@@ -101,8 +116,10 @@ blocked in this execution environment).
     joints" (inferred segments dashed, blend radii in yellow);
   - "Ink" (red removed, green kept, yellow ambiguous), "Volume zones"
     and "Missing silhouette" overlays, and an "Original texture" 3D toggle;
-  - an Anatomy section in Settings: six 0–100 % sliders, Reset, and the
-    250 ms debounced convert. The planner's stage cache makes ink and shading
+  - an Anatomy section in Settings: nine 0–100 % sliders (the six controls
+    plus head joint blending, head forward offset, head-body overlap), Reset,
+    and the 250 ms debounced convert. A "Head attachment" overlay (overlap,
+    fillet radius, pivot, offset) and a head displacement arrow in Joints. The planner's stage cache makes ink and shading
     changes take about 20 ms;
   - Anatomy, Triangles, Time, Body parts and Part thickness rows in the
     Reconstruction panel.
@@ -116,7 +133,12 @@ blocked in this execution environment).
     labelled body / face / fragment.
 
 ## Tests (2026-12-20, NolanPC)
-- `npm run test:engine`: 261 unit tests pass (from PowerShell). Among them:
+- `npm run test:engine`: 270 unit tests pass (from PowerShell). Among them:
+  - `anatomy-attachment.test.ts`: texture and ink map identical at 5k, 11k,
+    30k and 80k, all anatomical; the rendered dark share agrees within 0.4
+    points; open-outline drawings are not dark; the head forward offset stays
+    pressed in and depth-only, none in side views; head overlap changes the
+    completion; head controls do not reach the torso, legs or tail;
   - `anatomy-controls.test.ts`:
     - every control changes what it should and nothing else;
     - extremes stay closed and within budget;
@@ -131,8 +153,11 @@ blocked in this execution environment).
     stay attached at the joint limits;
   - a real-drawing regression with a floor of 13/24 bodies and 0/17 faces
     given legs.
-- Browser: `npm run e2e` passes 30/30 on a GTX 1080 (hardware). This
-  includes `tests/e2e/anatomy.spec.ts` with the pose preview test.
+- Browser: `npm run e2e` passes 32/32 on a GTX 1080 (hardware ANGLE D3D11).
+  This includes `tests/e2e/anatomy.spec.ts`, with the pose preview test and
+  the head controls / 5k budget test. The visual spec also captures
+  `budget-*` (4 budgets × front/left/back/iso, texture and solid) and `head-*`
+  (head control extremes, head pose, joints, attachment overlay).
   `tests/visual/anatomy.spec.ts` captures evidence to `test-results/evidence/`:
   angles, Volumes, Exploded, Joints, the hidden-contour overlay and each pose
   (now including `anatomy-lined-cat` and `anatomy-lined-dog`). It was
@@ -145,8 +170,8 @@ blocked in this execution environment).
   - legs drawn merged together;
   - very sketchy horses.
 - Speed (`anatomy:build-probe`, i7-6700K):
-  - median 200 ms over all 57 probe drawings, 902 ms at most (the first item
-    includes warm-up);
+  - median 176 ms over all 59 probe drawings, 817 ms at most (the first item
+    includes warm-up). It was 203 ms before outline simplification;
   - drawings that build as animals: median about 370 ms (about 345 ms
     before the ink/ear/budget change), against about 180 ms for the one-body
     build;
@@ -163,12 +188,16 @@ blocked in this execution environment).
 - A cold build is about 6% slower than before the controls (hashing, copies,
   cached debug data). Slider changes are much faster (cached stages).
 - The low quality preset (30,000 triangles) now allows more than medium
-  (11,000).
+  (11,000). Animals at 30k now use it, at about 26k to 29k, instead of
+  stopping at about 14k.
 - Tube methods built with a segment count that is not a multiple of 4 leave
   open caps. The budget coarsening avoids this; user-set counts do not.
 - Ink cleanup is tuned on dark lines (luminance < 85 for segmentation). Lines
   drawn in a light colour on a dark fill are not used to separate parts.
 - Legs drawn as single pen lines stay pen-line thin (faithful to the drawing).
+  Their texture is the ink itself, so they stay dark (horse 12).
+- Head joint blending at 100% rounds the head join into one smooth form (the
+  top of the slider). The default (10%) keeps a crease.
 - Parts overlap at local joints; aggregate volume/mass/COM/inertia are
   unavailable to avoid double-counting (individual closed parts are measured).
 - Hidden far legs are copies of the near legs. GLB export does not carry the

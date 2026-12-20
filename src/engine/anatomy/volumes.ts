@@ -2,7 +2,7 @@
 // inferred pixels are admitted only inside the already drawn animal silhouette.
 import { traceRings } from '../pipeline/contours';
 import { labelComponents, squaredDistance } from '../pipeline/mask';
-import type { AnatomyControls, RasterImage } from '../types';
+import type { AnatomyControls, AnatomyRole, RasterImage } from '../types';
 import { DEFAULT_ANATOMY_CONTROLS } from '../settings';
 import type { AnatomyLayout, LayoutPart } from './layout';
 import { ROLE_DEPTH } from './thickness';
@@ -15,6 +15,22 @@ import { ROLE_DEPTH } from './thickness';
 export const CONTACT_FLARE = 0.5;
 /** Ear root half-depth as a share of the half root width at earInflation 0.65; tip keeps EAR_TIP of it. */
 export const EAR_ROOT_DEPTH = 0.5, EAR_TIP = 0.3, EAR_MAX_LENGTH_SHARE = 0.35, EAR_MAX_INSCRIBED_SHARE = 0.75;
+
+/** Neck-to-torso joints default to a moderate fillet (DESIGN_DECISIONS "Head attachment"). */
+export const NECK_BLEND = 0.3;
+/** Hidden completion between a head and its parent, × this (1 at the 0.5 headOverlap default). */
+export function headCompletionScale(c: AnatomyControls): number { return 0.4 + 1.2 * c.headOverlap; }
+/**
+ * The controls one part's joint to its parent uses. A head (to its torso or neck) takes the dedicated
+ * head blend in place of the global joint blend; a neck gets at least a moderate fillet onto the torso.
+ */
+export function jointControls(c: AnatomyControls, role: AnatomyRole): AnatomyControls {
+  if (role === 'head') return { ...c, jointBlend: c.headBlend };
+  if (role === 'neck') return { ...c, jointBlend: Math.max(c.jointBlend, NECK_BLEND) };
+  return c;
+}
+/** Completion tangent shrink steps tried before a cut falls back to buried overlap. */
+const CAP_SHRINK = [1, 0.7, 0.5, 0.35];
 
 /** The controls' physical parameters. Calibrated so the defaults reproduce the hand-tuned constants. */
 export function volumeParameters(c: AnatomyControls) {
@@ -51,6 +67,8 @@ export interface PartVolume {
   zones: Uint8Array;
   /** Geometric fillet radius, analysis px (0 = none). */
   filletRadius: number;
+  /** Analysis pixels of this volume's outline that lie over its parent's drawn region (the overlap). */
+  parentOverlapPx: number;
   /**
    * Set by the builder before each mesh build (a mirrored far leg shares its volume): the parent's local
    * half-depth (metres) and the parent's depth centre minus this part's. Used only by the fillet.
@@ -265,7 +283,7 @@ function ringsOf(mask: Uint8Array, crop: Crop, scale: number): Float64Array[] {
 
 export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersPerPixel: number,
   controls: AnatomyControls = DEFAULT_ANATOMY_CONTROLS): PartVolume | string {
-  const P = volumeParameters(controls);
+  const P = volumeParameters(jointControls(controls, part.role));
   const labels = layout.debug.labels, scale = layout.boundaryInk.scale;
   const selfLabels = new Set<number>(), parentLabels = new Set<number>();
   layout.debug.regions.forEach((r, i) => { if (r.partId === part.id) selfLabels.add(i + 1); if (r.partId === part.parent) parentLabels.add(i + 1); });
@@ -297,11 +315,20 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   const major = (id: string | null) => { const r = layout.parts.find((p) => p.id === id)?.role; return r === 'head' || r === 'torso' || r === 'neck'; };
   const cuts: Cut[] = part.parent && major(part.parent) ? part.cuts.map((points) => ({ points, neighbour: part.parent! })) : [];
   for (const child of layout.parts) if (child.parent === part.id && major(child.id)) for (const points of child.cuts) cuts.push({ points, neighbour: child.id });
+  // Cuts between a head and its parent complete by the head overlap control instead of the global one.
+  const roleOf = (id: string) => layout.parts.find((p) => p.id === id)?.role;
+  const headCut = (cut: Cut) => part.role === 'head' || roleOf(cut.neighbour) === 'head';
+  const headScale = headCompletionScale(controls);
+  const tangentOf = (cut: Cut) => P.capTangent * (headCut(cut) ? headScale : 1);
+  const headHC = controls.hiddenCompletion * headScale;
+  const headCapArea = headHC > 0.02 ? 0.1 + 0.3 * Math.min(1.5, headHC) : 0;
+  const capArea = cuts.length && cuts.every(headCut) ? headCapArea : cuts.some(headCut) ? Math.max(P.capArea, headCapArea) : P.capArea;
+  const maxTangent = cuts.reduce((m, c) => Math.max(m, tangentOf(c)), P.capTangent);
   let cutReach = 0;
   for (const cut of cuts) if (cut.points.length >= 4) cutReach = Math.max(cutReach,
     Math.hypot(cut.points[0] - cut.points[cut.points.length - 2], cut.points[1] - cut.points[cut.points.length - 1]) / scale);
   const fillet = P.flare > 0 && part.parent ? blendRadius * P.blendRadius : 0;
-  const crop = cropped(Math.ceil(Math.max(P.overlapReach * inscribedRadius + Math.max(blendRadius, fillet) + 3, cutReach * 0.8 * Math.max(1, P.capTangent) + 3)));
+  const crop = cropped(Math.ceil(Math.max(P.overlapReach * inscribedRadius + Math.max(blendRadius, fillet) + 3, cutReach * 0.8 * Math.max(1, maxTangent) + 3)));
   const W = crop.width, H = crop.height, N = W * H, drawn = ownMask(crop), mask = drawn.slice();
   const allowed = new Uint8Array(N), parent = new Uint8Array(N), neighbour = new Uint8Array(N);
   const localLabels = new Uint16Array(N);
@@ -317,17 +344,25 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   cx /= Math.max(1, area); cy /= Math.max(1, area);
   let mode: PartVolume['mode'] = 'drawn';
   const completion = part.role === 'head' || part.role === 'torso' || part.role === 'neck';
-  if (completion && cuts.length && P.capArea > 0) {
+  if (completion && cuts.length && capArea > 0) {
     // A cap belongs to this cut's neighbour, rather than any other part touching this volume.
-    const cutAllowed = new Uint8Array(N);
-    for (const cut of cuts) {
-      for (let i = 0; i < N; i++) cutAllowed[i] = layout.debug.regions[localLabels[i] - 1]?.partId === cut.neighbour ? 1 : 0;
-      fillBand(hiddenCap(part.rings[0], cut.points, scale, cx, cy, P.capTangent), crop, scale, cutAllowed, mask);
-    }
+    const cutAllowed = cuts.map((cut) => {
+      const a = new Uint8Array(N);
+      for (let i = 0; i < N; i++) a[i] = layout.debug.regions[localLabels[i] - 1]?.partId === cut.neighbour ? 1 : 0;
+      return a;
+    });
+    // A cap too large for the area limit is retried flatter before giving up: falling back to buried
+    // overlap would fuse a head into its torso instead of leaving two rounded volumes.
     let added = 0;
-    for (let i = 0; i < N; i++) if (mask[i] && !drawn[i]) added++;
-    if (added <= P.capArea * area && added > 0) mode = 'completed';
-    else if (added > P.capArea * area) mask.set(drawn);
+    for (const shrink of CAP_SHRINK) {
+      mask.set(drawn);
+      cuts.forEach((cut, c) => fillBand(hiddenCap(part.rings[0], cut.points, scale, cx, cy, tangentOf(cut) * shrink), crop, scale, cutAllowed[c], mask));
+      added = 0;
+      for (let i = 0; i < N; i++) if (mask[i] && !drawn[i]) added++;
+      if (added <= capArea * area) break;
+    }
+    if (added <= capArea * area && added > 0) mode = 'completed';
+    else mask.set(drawn);
   }
   const extend = (): 'extended' | 'drawn' => {
     mask.set(drawn);
@@ -438,6 +473,10 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     const t = Math.max(0, Math.min(1, 1 - sample(filletDistance, W, H, ax, ay) / fillet));
     return t * t * (3 - 2 * t);
   };
+  // Zone 4: where the geometric fillet raises this surface (inside its own outline, near the parent).
+  if (filletDistance) for (let i = 0; i < N; i++) if (mask[i] && !parent[i] && filletDistance[i] < fillet) zones[i] = 4;
+  let parentOverlapPx = 0;
+  for (let i = 0; i < N; i++) if (mask[i] && parent[i]) parentOverlapPx++;
   const height = (x: number, y: number, dDoc: number): number => {
     const [ax, ay] = coords(x, y);
     let d = dDoc / scale;
@@ -458,11 +497,11 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     return Math.max(0, h + w * (u - h));
   };
   const inferred = new Uint8Array(rings[0].length / 2);
-  // The traced outline runs half a pixel outside the drawn pixels in places. Treat that rim as drawn:
-  // a rim vertex given the far-away representative UV makes its triangles sweep across the face
-  // texture (the eye and whiskers as dashes on the side of the head).
-  const toDrawn = squaredDistance(drawn, W, H);
-  const isDrawnAt = (x: number, y: number): boolean => { const i = cell(x, y); return i >= 0 && toDrawn[i] <= 2.25; };
+  // Only a point over this part's own drawn pixels samples the drawing where it is. Anything else, the
+  // half-pixel rim of the traced outline included, takes the nearest clean pixel of this part
+  // (hiddenUVAt: local, so no triangle sweeps across the face). A rim tolerance let a torso vertex
+  // beside the head sample the head's pixels: its eye, or the drawn join line, on the torso.
+  const isDrawnAt = (x: number, y: number): boolean => { const i = cell(x, y); return i >= 0 && drawn[i] === 1; };
   // Ring points fall halfway between pixels; test a one-pixel neighbourhood on the drawn side.
   for (let i = 0; i < inferred.length; i++) {
     const x = rings[0][2 * i], y = rings[0][2 * i + 1];
@@ -532,7 +571,7 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     return [((n % W + crop.x + 0.5) * scale) / texture.width, ((Math.floor(n / W) + crop.y + 0.5) * scale) / texture.height];
   };
   return {
-    rings, mode, inferred, hiddenUVAt, crop: { ...crop, scale, mask, drawn, dist, radius }, inscribedRadius, blendRadius, halfDepth, zones, filletRadius: fillet, contact,
+    rings, mode, inferred, hiddenUVAt, crop: { ...crop, scale, mask, drawn, dist, radius }, inscribedRadius, blendRadius, halfDepth, zones, filletRadius: fillet, parentOverlapPx, contact,
     heightAt: height, localHalfDepthAt: (x, y) => {
       const i = cell(x, y);
       if (i < 0 || !mask[i]) return 0;

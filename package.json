@@ -20,7 +20,8 @@
     "test:kit": "node --test tests/support/kit.selftest.mjs",
     "test:godot": "node tools/test-godot.mjs",
     "anatomy:probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-probe",
-    "anatomy:build-probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-build-probe"
+    "anatomy:build-probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-build-probe",
+    "ink:probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs ink-budget-probe"
   },
   "dependencies": {
     "earcut": "^3.0.1",

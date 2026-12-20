@@ -884,3 +884,122 @@ worker transfers their buffers).
 - An "Original texture" 3D toggle.
 - Triangles, time, body-part count and per-part thickness in Results.
 - *Rejected:* converting on every slider input event.
+
+## 2026-12-20 — Resolution-independent ink removal and head attachment
+
+Plan review of "Independent anatomical volumes and resolution-independent ink
+removal". Accepted with the changes below. Measured with the new
+`npm run ink:probe` (`tools/ink-budget-probe.ts`): each anatomy fixture and
+held-out drawing built at several budgets, software-rendered through its UVs
+from several angles, with the visible dark-ink share printed and contact
+sheets written to `.tmp/ink-probe/`.
+
+**The cause of "ink is removed better at higher triangle counts".**
+- The cleaned texture was already computed once per drawing, before any
+  triangle-dependent step. Ink removal itself never depended on the budget.
+- What did depend on it: the anatomical build failed below about 7–9k
+  triangles. Examples: the lined cat failed at 8k, the lined dog at 7k, the
+  front cat at 6k. Those builds then fell back to the one-body model, and the
+  one-body model has no segmentation, so it keeps every drawn line.
+- That failure had two causes:
+  - every part's inflate grid was floored at resolution 8 relative to its own
+    size, so an ear cost as many triangles as the torso;
+  - part outlines are pixel-dense traces, and the inflation only ever adds
+    outline points. The outlines alone set a triangle floor that no budget
+    could go below.
+- Second ink failure found by the probe, independent of the budget: in 7 of
+  13 real held-out drawings that build anatomically, whole parts were black.
+  These are open outlines. The anatomy analysis closes them (bridging, wider
+  gap closing), but conversion does not. The unpainted interior was filled by
+  the texture's colour bleed with the nearest colour, which is the ink.
+- *Rejected:* raising the default budget, or tuning ink removal per budget.
+
+**Decoupling.**
+- Per-part resolution: head, torso and neck take the full resolution. Other
+  parts take √(own size / torso size) of it, between ½ and 1. The floor is
+  `ANATOMY_MIN_RESOLUTION` = 4 (the inflate method accepts 4; user settings
+  are still validated at 8 or more). The maximum is 48. The budget picks the
+  highest resolution whose calibrated estimate fits.
+  - `ANATOMY_ESTIMATE_SCALE` 0.7: built/estimate measured 0.55 at resolution
+    8 to 0.71 at 40.
+- Outlines are simplified (Douglas–Peucker) at 0.05 × the part's grid cell
+  before inflation: under 2 px on a large torso at the default.
+- Result on the lined cat: 3.7k / 9.2k / 17.9k / 36k triangles at budgets of
+  5k / 11k / 30k / 80k, all anatomical. Before, these were the one-body build
+  / 10k / 14k / 14k. All anatomy fixtures and real drawings build at 3k.
+- `anatomy:build-probe` is faster: median 176 ms against 203 ms, max 817
+  against 879 (NolanPC, i7-6700K). The score is unchanged at 24/59.
+- The cleaned texture and ink classes have their own cache, keyed on the
+  request without `limits.maxTriangles` and without the preset name. Changing
+  only the triangle count reuses them and rebuilds only geometry.
+- Unit tests assert that texture and ink map bytes are identical at 5k, 11k,
+  30k and 80k, and that the rendered dark share agrees within 0.4 points.
+- Paper for unpainted interiors: inside a part region that is at least 40%
+  unpainted (`OUTLINE_ONLY_SHARE`), transparent or keyed source pixels become
+  the paper colour. This happens before ink classification, in both the
+  original and the cleaned texture: it is the drawing's state, not ink.
+  - Coloured regions keep the bled body colour in small unpainted crevices.
+    A first version without the 40% rule put a white wedge at the lined cat's
+    chin.
+- UV rule: only a vertex over its own part's drawn pixels samples the
+  drawing where it is. Everything else, the half-pixel traced rim included,
+  takes the nearest clean pixel of its own part.
+  - The old 1.5 px rim tolerance let a torso vertex beside the head sample
+    the head's eye or the drawn join line. The new grid exposed this in the
+    unit fixture.
+
+**Drawn seams vs geometric seams.**
+- Drawn seams are ink and are removed from the texture.
+- Geometric seams are the creases where independent volumes meet. They come
+  from geometry and lighting only: nothing dark is ever painted to imitate
+  one.
+
+**Head attachment (contract v7, three controls, defaults from the plan).**
+
+| Control | Default | Mechanism |
+|---|---|---|
+| headBlend | 0.1 | The head's joint (to the torso or neck) uses this in place of jointBlend: the existing crease fillet (inside the head's own outline, no mask widening, so no collar). 0.1 → radius 0.7 × blend radius. |
+| headForward | 0.25 | Front views: a rigid depth offset towards the viewer = v × safe range. Safe range = 75th percentile, over the pixels where head and parent outlines overlap, of (parent half-depth + head half-depth) − minimum penetration. At 1 the head still stays pressed in. Side views: 0. |
+| headOverlap | 0.5 | Hidden contour completion between head and parent × (0.4 + 1.2 v), so 1× at the default. Also the minimum front-view penetration, (0.15 + 0.35 v) × the thinner half-depth. |
+
+- Side views get no forward offset. There the animal's forward direction
+  lies in the drawing plane, and moving the head along it would change the
+  drawn silhouette. A depth offset would make a side-view animal lopsided
+  seen from the front. The lab hint says so.
+  - *Rejected:* a fixed world-axis offset, and an in-plane push.
+- A completion cap that exceeds the area limit is now retried flatter
+  (tangent × 1, 0.7, 0.5, 0.35) before falling back to buried overlap.
+  Buried overlap is the mode that fuses a head into its torso. No current
+  fixture hit it, but high head overlap could.
+- Connection table, as built:
+  - head to torso: pressed, with a crease and a small fillet (headBlend);
+  - head to neck: the same, slight;
+  - neck to torso: at least a moderate fillet (`NECK_BLEND` 0.3, or
+    jointBlend if higher);
+  - ears: unchanged (independent, buried roots, no fillet);
+  - legs: pressed, with the fillet from jointBlend (default 0);
+  - tail: a buried extension, which is the small blended attachment;
+  - muzzle: unchanged (a distinct volume).
+- `jointBlend` no longer reaches the head. The head controls take precedence
+  for the head joint, and global controls apply everywhere else.
+- No visible neck is invented. A detected neck is its own volume.
+
+**Debugging.**
+- `AnatomyDebug.attachments` per head joint: treatment, pivot, forward offset
+  and direction, fillet radius, overlap pixels, minimum penetration.
+- Volume zone 4 (the fillet region) is now filled.
+- In the lab:
+  - a "Head attachment" overlay: teal overlap (each volume's completion
+    behind the other), the fillet radius, the pivot, and the offset as text;
+  - the Joints view draws the head's displacement arrow from its natural
+    attachment to its pivot.
+- To tell a texture artifact from a geometry problem: Solid mode or the probe's
+  `--shade` render (geometry only), against Texture mode and the Ink overlay.
+
+**Remaining limitations.**
+- Legs drawn as single pen lines are ink, so they stay dark (horse 12). The
+  probe still reports them.
+- Head blending at 100% visibly rounds the join into one smooth form. This is
+  the top of a user slider, not a default.
+- Ink lines drawn across a body (horse 4) that segmentation does not use as
+  part boundaries stay, as before (ambiguous class).

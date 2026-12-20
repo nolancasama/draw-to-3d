@@ -129,3 +129,50 @@ test('the Anatomy panel drives the rebuild: ear thickness, ink removal, reset, d
   await page.evaluate(() => (window as any).__lab.viewport.setOriginalTexture(false));
   await expectNoErrors(errors);
 });
+
+test('head attachment controls rebuild the head only; a small triangle budget keeps the parts and cleaned texture', async ({ page }) => {
+  const errors = await openLab(page);
+  await lab.loadGallery(page, 'anatomy-front-cat');
+  await lab.settle(page);
+  const probe = () => page.evaluate(() => {
+    const r = (window as any).__lab.state.result;
+    const head = r.parts.find((p: any) => p.anatomyId === 'head'), torso = r.parts.find((p: any) => p.anatomyId === 'torso');
+    const mid = (p: any) => (p.properties.bounds.min[2] + p.properties.bounds.max[2]) / 2;
+    let sum = 0;
+    for (let i = 0; i < r.texture.data.length; i += 97) sum += r.texture.data[i];
+    return { forward: mid(head) - mid(torso), headBack: head.properties.bounds.min[2], torsoFront: torso.properties.bounds.max[2],
+      triangles: r.diagnostics.stats.triangles, texture: sum, anatomy: r.reconstruction.anatomy, attachments: r.diagnostics.stages?.anatomy?.attachments?.length ?? 0 };
+  });
+  for (const k of ['headBlend', 'headForward', 'headOverlap']) await expect(page.getByTestId(`setting-anatomy-${k}`)).toBeVisible();
+  await expect(page.getByTestId('value-anatomy-headBlend')).toHaveText('10 %');
+  await expect(page.getByTestId('value-anatomy-headForward')).toHaveText('25 %');
+  await expect(page.getByTestId('value-anatomy-headOverlap')).toHaveText('50 %');
+  const base = await probe();
+  expect(base.anatomy).toBe('built');
+  await page.getByTestId('setting-anatomy-headForward').fill('0');
+  await lab.settle(page);
+  const back = await probe();
+  await page.getByTestId('setting-anatomy-headForward').fill('100');
+  await lab.settle(page);
+  const far = await probe();
+  expect(far.forward).toBeGreaterThan(base.forward);
+  expect(base.forward).toBeGreaterThan(back.forward);
+  expect(far.headBack).toBeLessThan(far.torsoFront); // pressed in, never floating
+  expect(far.texture).toBe(base.texture);
+  // The overlay and the Joints view (displacement arrow) render without errors.
+  await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.attachment = true; l.state.emit('overlays'); });
+  await page.getByTestId('mode-joints').click();
+  await page.waitForTimeout(150);
+  await page.getByTestId('mode-texture').click();
+  // A 5,000-triangle budget still builds the separate parts, with the same cleaned texture.
+  await page.locator('[data-section=anatomy] .section-head button').click();
+  await lab.settle(page);
+  const reset = await probe();
+  await page.getByTestId('setting-maxTris').fill('5000');
+  await lab.settle(page);
+  const small = await probe();
+  expect(small.anatomy).toBe('built');
+  expect(small.triangles).toBeLessThanOrEqual(5000);
+  expect(small.texture).toBe(reset.texture);
+  await expectNoErrors(errors);
+});

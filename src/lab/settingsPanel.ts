@@ -43,6 +43,9 @@ function sections(state: LabState): Section[] {
         control('earInflation', 'Ear thickness', 'Low = thin, flat ears; high = thick, rounded ears. Always tapered towards the tip.'),
         control('hiddenCompletion', 'Hidden contour completion', 'How much of a head or body is rebuilt behind the part in front of it. 0 = only what is drawn.'),
         control('normalSmoothing', 'Joint shading smoothness', 'Lighting only, geometry unchanged. Low = a distinct shadow line where parts meet; high = smooth light across.'),
+        control('headBlend', 'Head joint blending', 'Head to body only (replaces Joint blending there). 0 = two round volumes pressed together with a crease; 100 = a stronger local fillet. Never a collar.'),
+        control('headForward', 'Head forward offset', 'Front views: how far the head sits in front of the body, as a share of the safe range (it never floats). Side views: no effect, since forward is along the drawing there.'),
+        control('headOverlap', 'Head-body overlap', 'How far head and body continue into each other behind the join, and how deeply a forward head stays pressed in.'),
       ],
     },
     {

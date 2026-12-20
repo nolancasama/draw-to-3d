@@ -434,6 +434,15 @@ export class Viewport {
           new THREE.LineBasicMaterial({ color: 0x00bcd4, depthTest: false }));
         bone.renderOrder = 11;
         this.helpers.add(bone);
+        // Head displacement: from its natural attachment (at the parent's depth) to where the head sits.
+        if (p.role === 'head' && p.attach) {
+          const from = new THREE.Vector3(...p.attach), shift = at.clone().sub(from), length = shift.length();
+          if (length > 1e-5) {
+            const arrow = new THREE.ArrowHelper(shift.clone().normalize(), from, length, 0xe0008a, Math.min(length * 0.4, 0.03), Math.min(length * 0.3, 0.02));
+            arrow.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.depthTest = false; o.renderOrder = 13; });
+            this.helpers.add(arrow);
+          }
+        }
         const parent = p.parent ? a.parts.find((q) => q.id === p.parent) : null;
         if (parent) {
           const link = new THREE.Line(new THREE.BufferGeometry().setFromPoints([at, new THREE.Vector3(...parent.pivot)]),

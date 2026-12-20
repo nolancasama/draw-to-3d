@@ -3,6 +3,7 @@ import type { AnatomyControls, ConversionMethod, ConversionSettings, Diagnostic,
 /** Anatomy control defaults (DESIGN_DECISIONS "Anatomy controls"). Each 0..1. */
 export const DEFAULT_ANATOMY_CONTROLS: Readonly<AnatomyControls> = Object.freeze({
   inkRemoval: 1, partOverlap: 0.25, jointBlend: 0, earInflation: 0.65, hiddenCompletion: 0.85, normalSmoothing: 0.15,
+  headBlend: 0.1, headForward: 0.25, headOverlap: 0.5,
 });
 export const ANATOMY_CONTROL_KEYS = Object.keys(DEFAULT_ANATOMY_CONTROLS) as (keyof AnatomyControls)[];
 
@@ -203,7 +204,8 @@ export function validateSettings(s: ConversionSettings): Diagnostic[] {
   num('limits.timeoutMs', l.timeoutMs, 1, 600000);
   if (s.anatomy !== undefined) {
     if (!isObj(s.anatomy)) bad('anatomy', 'is invalid');
-    else for (const k of ANATOMY_CONTROL_KEYS) num(`anatomy.${k}`, s.anatomy[k], 0, 1);
+    // Settings saved before a control existed lack it: missing controls take their defaults.
+    else for (const k of ANATOMY_CONTROL_KEYS) if (s.anatomy[k] !== undefined) num(`anatomy.${k}`, s.anatomy[k], 0, 1);
   }
   return out;
 }

@@ -16,7 +16,12 @@ const sameArray = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b
 
 describe('anatomy controls', () => {
   test('defaults, validation and loading older settings', () => {
-    expect(defaultSettings().anatomy).toEqual({ inkRemoval: 1, partOverlap: 0.25, jointBlend: 0, earInflation: 0.65, hiddenCompletion: 0.85, normalSmoothing: 0.15 });
+    expect(defaultSettings().anatomy).toEqual({ inkRemoval: 1, partOverlap: 0.25, jointBlend: 0, earInflation: 0.65, hiddenCompletion: 0.85, normalSmoothing: 0.15,
+      headBlend: 0.1, headForward: 0.25, headOverlap: 0.5 });
+    // v6 settings, saved before the head controls existed, stay valid and take the head defaults.
+    const { headBlend: _b, headForward: _f, headOverlap: _o, ...v6 } = DEFAULT_ANATOMY_CONTROLS;
+    expect(validateSettings({ ...defaultSettings(), anatomy: v6 as AnatomyControls })).toEqual([]);
+    expect(mergeSettings(defaultSettings(), { anatomy: v6 }).anatomy?.headForward).toBe(0.25);
     const bad = { ...defaultSettings(), anatomy: { ...DEFAULT_ANATOMY_CONTROLS, jointBlend: 1.5 } };
     expect(validateSettings(bad).map((d) => d.message).join()).toMatch(/anatomy\.jointBlend/);
     const { anatomy: _, ...old } = defaultSettings();
@@ -28,7 +33,8 @@ describe('anatomy controls', () => {
     const limit = defaultSettings().limits.maxTriangles;
     const extremes: Partial<AnatomyControls>[] = [
       { partOverlap: 0 }, { partOverlap: 1 }, { jointBlend: 1 }, { earInflation: 0 }, { earInflation: 1 }, { hiddenCompletion: 0 }, { hiddenCompletion: 1 },
-      { partOverlap: 1, jointBlend: 1, earInflation: 1, hiddenCompletion: 1, normalSmoothing: 1 },
+      { headBlend: 0 }, { headBlend: 1 }, { headForward: 0 }, { headForward: 1 }, { headOverlap: 0 }, { headOverlap: 1 },
+      { partOverlap: 1, jointBlend: 1, earInflation: 1, hiddenCompletion: 1, normalSmoothing: 1, headBlend: 1, headForward: 1, headOverlap: 1 },
     ];
     for (const c of extremes) {
       const r = run('anatomy-lined-cat', c);
@@ -40,10 +46,21 @@ describe('anatomy controls', () => {
     const thin = halfDepth(part(run('anatomy-lined-cat', { earInflation: 0 }), 'ear-near'));
     const thick = halfDepth(part(run('anatomy-lined-cat', { earInflation: 1 }), 'ear-near'));
     expect(thick).toBeGreaterThan(2.5 * thin);
-    // Joint blend: the head and legs change shape near their contacts; the torso does not.
+    // Joint blend: the legs change shape near their contacts; the torso does not, and neither does the
+    // head, whose joint takes the dedicated head blend instead.
     const a = run('anatomy-outline-dog'), b = run('anatomy-outline-dog', { jointBlend: 1 });
     expect(sameArray(part(a, 'torso').positions, part(b, 'torso').positions)).toBe(true);
-    expect(sameArray(part(a, 'head').positions, part(b, 'head').positions)).toBe(false);
+    expect(sameArray(part(a, 'head').positions, part(b, 'head').positions)).toBe(true);
+    expect(sameArray(part(a, 'leg-front-near').positions, part(b, 'leg-front-near').positions)).toBe(false);
+    // Head blend: only the head changes (a fillet inside its own outline), and only near the torso.
+    const h0 = run('anatomy-outline-dog', { headBlend: 0 }, true), h1 = run('anatomy-outline-dog', { headBlend: 1 }, true);
+    expect(sameArray(part(h0, 'torso').positions, part(h1, 'torso').positions)).toBe(true);
+    expect(sameArray(part(h0, 'leg-front-near').positions, part(h1, 'leg-front-near').positions)).toBe(true);
+    expect(sameArray(part(h0, 'head').positions, part(h1, 'head').positions)).toBe(false);
+    const att = (r: ConversionResult) => r.diagnostics.stages!.anatomy!.attachments!.find((x) => x.partId === 'head')!;
+    expect(att(h0).treatment).toBe('pressed');
+    expect(att(h1).treatment).toBe('blended');
+    expect(att(h1).filletRadiusPx).toBeGreaterThan(0);
     // Hidden completion: off = the head and torso are no longer completed behind each other.
     const modes = (r: ConversionResult) => r.diagnostics.stages!.anatomy!.volumes!.filter((v) => v.partId === 'torso' || v.partId === 'head').map((v) => v.mode);
     expect(modes(run('anatomy-outline-dog', {}, true))).toContain('completed');

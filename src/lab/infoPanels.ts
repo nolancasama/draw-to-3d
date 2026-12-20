@@ -120,7 +120,8 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
       <label class="check"><input type="checkbox" data-ov="anatomy" data-testid="ov-anatomy"> Body parts (colour per part, white boxes = surface marks)</label>
       <label class="check"><input type="checkbox" data-ov="volumes" data-testid="ov-volumes"> Hidden contours &amp; joints (dashed = inferred, yellow = blend region)</label><br>
       <label class="check"><input type="checkbox" data-ov="inkClasses" data-testid="ov-inkClasses"> Ink: <span style="color:#d01010">removed lines</span>, <span style="color:#00a040">kept marks</span>, <span style="color:#b89600">unsure</span></label><br>
-      <label class="check"><input type="checkbox" data-ov="zones" data-testid="ov-zones"> Volume zones: <span style="color:#286eff">hidden completion</span>, <span style="color:#e07a00">buried overlap</span></label><br>
+      <label class="check"><input type="checkbox" data-ov="zones" data-testid="ov-zones"> Volume zones: <span style="color:#286eff">hidden completion</span>, <span style="color:#e07a00">buried overlap</span>, <span style="color:#9640dc">joint fillet</span></label><br>
+      <label class="check"><input type="checkbox" data-ov="attachment" data-testid="ov-attachment"> Head attachment: <span style="color:#00a0b0">head–body overlap</span>, pivot, forward offset</label><br>
       <label class="check"><input type="checkbox" data-ov="missing" data-testid="ov-missing"> Missing silhouette (magenta)</label>
     </div>
     <div class="section"><div class="section-head"><h4>Show in 3D</h4></div>

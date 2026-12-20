@@ -19,6 +19,11 @@ export interface AnatomyInput {
   maskScale: number;
   paper: RGBA;
   family: AnatomyFamily;
+  /**
+   * Document pixels where the drawing has no paint (transparent, or keyed out as background), 1 = empty.
+   * Inside a body the analysis closed, those pixels are paper, not the ink the texture bled into them.
+   */
+  empty?: Uint8Array;
 }
 
 /**
@@ -89,7 +94,9 @@ export function prepareAnatomyInput(req: ConvertRequest, family: AnatomyFamily =
         data[p + 3] = a / (k * k);
       }
     }
-    return { mask, preFillMask, image: { width: mask.width, height: mask.height, data }, maskScale: k, paper, family };
+    const empty = new Uint8Array(W * H), alphaMin = req.settings.extraction.alphaThreshold, keyed = best.field.keyed;
+    for (let i = 0; i < W * H; i++) if (rendered.data[i * 4 + 3] < alphaMin || keyed?.[i]) empty[i] = 1;
+    return { mask, preFillMask, image: { width: mask.width, height: mask.height, data }, maskScale: k, paper, family, empty };
   } catch {
     return null;
   }

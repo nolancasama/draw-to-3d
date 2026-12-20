@@ -3,11 +3,12 @@ import { computeProperties } from '../mesh/properties';
 import { validateMesh } from '../mesh/validate';
 import { squaredDistance } from '../pipeline/mask';
 import { inflateMethod } from '../methods/heightfield';
+import { simplifyRing } from '../pipeline/simplify';
 import { worldX, worldY } from '../methods/shared';
 import type { WorldFrame } from '../methods/types';
 import { anatomyControls, defaultMethodSettings } from '../settings';
 import type {
-  AnatomyInfo, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
+  AnatomyControls, AnatomyInfo, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
   JointConstraint, MeshPart, RasterImage, Vec3,
 } from '../types';
 import type { AnatomyLayout, LayoutPart } from './layout';
@@ -16,10 +17,27 @@ import { buildPartVolume, volumeParameters, type PartVolume } from './volumes';
 import { createJointSurface } from './joints';
 
 export const LIMB_DEPTH_SHARE = 0.5;
-/** Inflate grid resolution per part, before the triangle budget coarsens it. */
-export const ANATOMY_RESOLUTION = 14;
-/** Built triangles per estimated triangle, measured on the gallery animals. */
-const ANATOMY_ESTIMATE_SCALE = 1.25;
+/**
+ * Highest inflate grid resolution per part. The triangle budget picks the resolution below it, so a
+ * larger budget gives finer parts (the default 11,000 settles near 22).
+ */
+export const ANATOMY_RESOLUTION = 48;
+/**
+ * Lowest per-part inflate resolution the triangle budget may coarsen to. A coarse animal keeps its
+ * separate parts and its cleaned texture; below this the build falls back to one body.
+ */
+export const ANATOMY_MIN_RESOLUTION = 4;
+/**
+ * Outline simplification tolerance, × the part's grid cell. The traced outlines have a point every
+ * fraction of a pixel; the inflation only ever adds points, so without this a part's outline alone set a
+ * triangle floor that no budget could go below. 0.05 cells is under 2 px on a large torso at the default.
+ */
+const OUTLINE_TOLERANCE = 0.05;
+/**
+ * Built triangles per estimated triangle with simplified outlines, measured on the gallery animals
+ * (0.55 at resolution 8 to 0.71 at 40); an overshoot is caught by the rebuild below.
+ */
+const ANATOMY_ESTIMATE_SCALE = 0.7;
 const MAX_INFLUENCES = 4;
 
 export function jointFor(role: AnatomyRole, front: boolean): JointConstraint {
@@ -85,14 +103,39 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   const surfaces = new Map<number, ReturnType<typeof createJointSurface>>();
   const base = defaultMethodSettings('inflate') as InflateSettings;
   const method: InflateSettings = { ...base, ...(settings.method.method === 'inflate' ? settings.method : {}), resolution: opts.resolution ?? ANATOMY_RESOLUTION };
+  // The grid is relative to each part's own size, so without this an ear would cost as many triangles
+  // as the torso. Head, torso and neck take the full resolution; smaller parts scale down by the square
+  // root of their size, to half at most, so the budget goes where the surface is.
+  const extentOf = (rings: Float64Array[]) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < rings[0].length; i += 2) {
+      x0 = Math.min(x0, rings[0][i]); x1 = Math.max(x1, rings[0][i]); y0 = Math.min(y0, rings[0][i + 1]); y1 = Math.max(y1, rings[0][i + 1]);
+    }
+    return Math.max(1e-6, x1 - x0, y1 - y0);
+  };
+  const rootExtent = extentOf(entries[0].volume.rings);
+  const share = entries.map((e) => e.lp.role === 'head' || e.lp.role === 'torso' || e.lp.role === 'neck' ? 1
+    : Math.min(1, Math.max(0.5, Math.sqrt(extentOf(e.volume.rings) / rootExtent))));
+  const resolutionOf = (resolution: number, j: number) => Math.max(ANATOMY_MIN_RESOLUTION, Math.round(resolution * share[j]));
+  const outlines = new Map<string, Float64Array[]>();
+  const shapeOf = (resolution: number, j: number) => {
+    const rings = entries[j].volume.rings, r = resolutionOf(resolution, j), key = `${j}:${r}`;
+    let out = outlines.get(key);
+    if (!out) {
+      const tol = OUTLINE_TOLERANCE * Math.max(2, extentOf(rings) / r);
+      out = rings.map((ring) => { const s = simplifyRing(ring, tol); return s.length >= 8 ? s : ring; });
+      outlines.set(key, out);
+    }
+    return { componentIndex: j, rings: out, capIndices: new Uint32Array(0) };
+  };
   // All parts share the triangle budget: coarsen every part's grid evenly rather than give up.
   // The inflate estimate runs under the built count for these small parts: calibrate it and step the
   // resolution down until the estimate fits, so the budget is met in one build instead of a rebuild.
   const estimateAt = (resolution: number) => ANATOMY_ESTIMATE_SCALE * entries.reduce((sum, e, j) =>
-    sum + inflateMethod.estimateTriangles({ componentIndex: j, rings: e.volume.rings, capIndices: new Uint32Array(0) }, { ...method, resolution }), 0);
+    sum + inflateMethod.estimateTriangles(shapeOf(resolution, j), { ...method, resolution: resolutionOf(resolution, j) }), 0);
   const budget = 0.95 * settings.limits.maxTriangles;
-  if (opts.resolution === undefined) while (method.resolution > 8 && estimateAt(method.resolution) > budget) method.resolution--;
-  if (opts.debug) { layout.debug.volumes = []; layout.debug.joints = []; }
+  if (opts.resolution === undefined) while (method.resolution > ANATOMY_MIN_RESOLUTION && estimateAt(method.resolution) > budget) method.resolution--;
+  if (opts.debug) { layout.debug.volumes = []; layout.debug.joints = []; layout.debug.attachments = []; }
   let triangles = 0;
   for (let j = 0; j < entries.length; j++) {
     const e = entries[j], { lp, volume } = e;
@@ -108,8 +151,14 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       const reach = volume.inscribedRadius * scale * 0.5;
       for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
         parentHalf = Math.max(parentHalf, parent.volume.localHalfDepthAt(lp.pivot[0] + sx * reach, lp.pivot[1] + sy * reach));
-      if (front && lp.role === 'head') e.z += 0.35 * P.overlapDepth * parentHalf;
-      else if (!front && lp.role === 'ear' && /-(near|far)$/.test(lp.id)) {
+      if (lp.role === 'head') {
+        const a = headAttachment(volume, parent.volume, parentHalf, lp, controls, front);
+        e.z += a.forwardM;
+        if (opts.debug) layout.debug.attachments!.push({
+          partId: lp.id, parentId: parent.lp.id, treatment: volume.filletRadius > 0 ? 'blended' : 'pressed', pivot: [lp.pivot[0], lp.pivot[1]],
+          forwardM: a.forwardM, forwardDir: [0, 0, 1], filletRadiusPx: volume.filletRadius * scale, overlapPx: volume.parentOverlapPx, minPenetrationM: a.minPenetrationM,
+        });
+      } else if (!front && lp.role === 'ear' && /-(near|far)$/.test(lp.id)) {
         // Side-view ears stand apart on the head's round top, not on its thin outline: read the head's
         // depth a little inside the root, and set each ear well out towards its own side.
         const inward = parent.volume.inscribedRadius * scale * 0.4;
@@ -135,8 +184,7 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     volume.contact.parentHalfAt = parent && lp.role !== 'ear' ? (x, y) => parent.volume.localHalfDepthAt(x, y) : null;
     volume.contact.dz = parent ? parent.z - e.z : 0;
     const representative = opts.texture ? volume.representativeUV(opts.texture) : null;
-    const shape = { componentIndex: j, rings: volume.rings, capIndices: new Uint32Array(0) };
-    const g = inflateMethod.build(shape, method, {
+    const g = inflateMethod.build(shapeOf(method.resolution, j), { ...method, resolution: resolutionOf(method.resolution, j) }, {
       frame, settings, drawingTexture: opts.texture ?? undefined, heightAt: volume.heightAt,
       backUVAt: () => representative,
       frontUVAt: (x, y) => volume.isDrawnAt(x, y) ? null : opts.texture ? volume.hiddenUVAt(x, y, opts.texture) ?? representative : representative,
@@ -211,7 +259,7 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   }
   if (opts.debug && triangles <= settings.limits.maxTriangles) layout.debug.missing = missingSilhouette(layout, entries.filter((e) => e.source === 'drawn').map((e) => e.volume));
   if (triangles > settings.limits.maxTriangles) {
-    const next = Math.max(8, Math.floor(method.resolution * Math.sqrt(0.85 * settings.limits.maxTriangles / triangles)));
+    const next = Math.max(ANATOMY_MIN_RESOLUTION, Math.floor(method.resolution * Math.sqrt(0.85 * settings.limits.maxTriangles / triangles)));
     if (next >= method.resolution) return `The anatomical parts exceed the ${settings.limits.maxTriangles} triangle limit.`;
     return buildAnatomy(layout, settings, { ...opts, resolution: next });
   }
@@ -221,6 +269,32 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     parts: meshes, collision, notes, triangles,
     anatomy: { family: layout.family, view: layout.view, status: layout.status, confidence: layout.confidence, parts: rig, inferred },
   };
+}
+
+/** Minimum head-in-parent penetration as a share of the thinner volume's half-depth (0.15 to 0.5). */
+export function headMinPenetrationShare(headOverlap: number): number { return 0.15 + 0.35 * headOverlap; }
+
+/**
+ * The head's depth offset towards the viewer and the depth it stays pressed into its parent. Front views
+ * only: the head sits in front of the torso as the drawing shows it, by headForward of its safe range.
+ * The safe range is the offset at which, where the two outlines overlap, the head's back would still be
+ * minPenetration inside the parent's front over a quarter of the overlap (75th percentile, so one
+ * thin rim pixel neither allows nor forbids it). At 1 the head is as far forward as it can be without floating.
+ * In a side view the animal's forward direction is in the drawing plane: no offset, silhouette kept.
+ */
+function headAttachment(head: PartVolume, parent: PartVolume, parentHalf: number, lp: LayoutPart, c: AnatomyControls, front: boolean) {
+  const minPenetrationM = headMinPenetrationShare(c.headOverlap) * Math.min(head.halfDepth, parentHalf);
+  if (!front || c.headForward <= 0) return { forwardM: 0, minPenetrationM };
+  const { crop } = head, sums: number[] = [];
+  for (let y = 0; y < crop.height; y += 1) for (let x = 0; x < crop.width; x += 1) {
+    if (!crop.mask[y * crop.width + x]) continue;
+    const px = (x + crop.x + 0.5) * crop.scale, py = (y + crop.y + 0.5) * crop.scale;
+    const behind = parent.localHalfDepthAt(px, py);
+    if (behind > 0) sums.push(behind + head.localHalfDepthAt(px, py));
+  }
+  sums.sort((a, b) => a - b);
+  const reach = sums.length ? sums[Math.floor(0.75 * (sums.length - 1))] : parentHalf + head.localHalfDepthAt(lp.pivot[0], lp.pivot[1]);
+  return { forwardM: c.headForward * Math.max(0, reach - minPenetrationM), minPenetrationM };
 }
 
 /**

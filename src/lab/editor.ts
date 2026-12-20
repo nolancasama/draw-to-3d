@@ -452,6 +452,27 @@ export class Editor {
       }
     }
     if (an && (ov.inkClasses || ov.zones || ov.missing)) this.drawAnatomyMaps(c, an, st.maskScale);
+    if (ov.attachment && an) {
+      // Head attachment: where head and body continue into each other (each one's hidden completion
+      // behind the other), the pivot, the fillet radius, and the forward (depth) offset as text.
+      for (const a of an.attachments ?? []) {
+        for (const v of an.volumes ?? []) if ((v.partId === a.partId || v.partId === a.parentId) && v.zones)
+          this.paintGrid(c, v.zones, { 2: [0, 160, 176, 150] }, v.zones.scale, v.zones.x, v.zones.y);
+        if (a.filletRadiusPx > 0) {
+          c.beginPath(); c.arc(a.pivot[0], a.pivot[1], a.filletRadiusPx, 0, Math.PI * 2);
+          c.strokeStyle = '#9640dc'; c.lineWidth = 1.5; c.setLineDash([4, 3]); c.stroke(); c.setLineDash([]);
+        }
+        c.fillStyle = '#ff6d00'; c.fillRect(a.pivot[0] - 3, a.pivot[1] - 3, 6, 6);
+        const view = this.state.result?.anatomy?.view;
+        const label = view === 'front'
+          ? `${a.treatment}, ${(a.forwardM * 1000).toFixed(0)} mm towards viewer`
+          : `${a.treatment}, no depth offset (side view)`;
+        c.font = '12px system-ui, sans-serif';
+        const w = c.measureText(label).width;
+        c.fillStyle = 'rgba(255,255,255,0.85)'; c.fillRect(a.pivot[0] + 6, a.pivot[1] - 16, w + 6, 16);
+        c.fillStyle = '#00363d'; c.fillText(label, a.pivot[0] + 9, a.pivot[1] - 4);
+      }
+    }
     if (ov.simplified) {
       c.lineWidth = 2;
       for (const k of st.simplifiedContours) {

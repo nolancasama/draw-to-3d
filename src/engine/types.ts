@@ -32,8 +32,10 @@
  *   AnatomyPart.blendRadius; every part mesh carries a skin (own bone, parent in its collar).
  * 6 (2026-12-20): anatomy controls (ConversionSettings.anatomy, optional) and their debug data
  *   (AnatomyDebug.ink, originalTexture, volumes[].zones/halfDepthM, missing). Additive.
+ * 7 (2026-12-20): head attachment controls (AnatomyControls.headBlend/headForward/headOverlap,
+ *   optional in saved settings) and AnatomyDebug.attachments. Additive.
  */
-export const ENGINE_FORMAT_VERSION = 6;
+export const ENGINE_FORMAT_VERSION = 7;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -253,6 +255,22 @@ export interface AnatomyControls {
   hiddenCompletion: number;
   /** Shading continuity across contacts (normals only, geometry unchanged). */
   normalSmoothing: number;
+  /**
+   * v7, head joints only (head to torso or neck), in place of jointBlend: geometric fillet strength.
+   * 0 = two independent rounded volumes pressed together with a crease; 1 = a stronger local fillet.
+   */
+  headBlend: number;
+  /**
+   * v7: head depth offset towards the viewer, as a share of its safe range (the offset that still leaves
+   * the head pressed into its parent). Front views only: in a side view the animal's forward direction
+   * lies in the drawing plane, and moving the head there would change the drawn silhouette.
+   */
+  headForward: number;
+  /**
+   * v7: how far the head and its parent interpenetrate: scales the hidden contour completion between
+   * them, and the minimum depth by which the head stays pressed into its parent (front views).
+   */
+  headOverlap: number;
 }
 
 // ─── Conversion request / result ────────────────────────────────────────────
@@ -430,6 +448,16 @@ export interface AnatomyDebug {
   }[];
   /** v5, filled by the 3D build: each joint's pivot and the radius of its local blend, document px. */
   joints?: { partId: string; parentId: string; pivot: [number, number]; blendRadiusPx: number }[];
+  /**
+   * v7, filled by the 3D build for each head joint: how the head meets its parent. pivot in document px;
+   * forwardM = depth offset applied (metres, along forwardDir, world space; 0 in side views);
+   * filletRadiusPx = geometric blend radius (0 = pressed, no fillet); overlapPx = analysis pixels where
+   * the two volumes' outlines overlap; minPenetrationM = the depth by which the head stays pressed in.
+   */
+  attachments?: {
+    partId: string; parentId: string; treatment: 'pressed' | 'blended'; pivot: [number, number];
+    forwardM: number; forwardDir: [number, number, number]; filletRadiusPx: number; overlapPx: number; minPenetrationM: number;
+  }[];
   /**
    * v6: ink classes per texture pixel (texture grid): 0 none, 1 construction line between parts
    * (removed), 2 outer outline (removed), 3 intentional detail (eyes, whiskers, stripes: kept),

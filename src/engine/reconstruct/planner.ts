@@ -56,11 +56,22 @@ interface StageCache {
   build?: { key: string; b: AnatomyBuild | string };
 }
 let stageCache: StageCache | null = null;
+/**
+ * The cleaned texture and ink classes of the last drawing, keyed without the triangle budget: changing
+ * the triangle count rebuilds geometry only, so the texture cleanup can never depend on it.
+ */
+let preparedCache: { key: string; value: PreparedAnatomy | AnatomyOutcome } | null = null;
 
-/** Content key of a request without its anatomy controls (typed arrays hashed, not stringified). */
-function requestKey(req: ReconstructRequest): string {
+/**
+ * Content key of a request without its anatomy controls (typed arrays hashed, not stringified).
+ * With `withoutBudget`, also without the triangle budget.
+ */
+function requestKey(req: ReconstructRequest, withoutBudget = false): string {
   return JSON.stringify(req, function (this: unknown, k, v) {
     if (k === 'anatomy' && this === req.settings) return undefined;
+    if (withoutBudget && k === 'maxTriangles' && this === req.settings?.limits) return undefined;
+    // The preset's name alone (the lab's triangle slider switches it to custom); its values stay keyed.
+    if (withoutBudget && k === 'quality' && this === req.settings) return undefined;
     if (ArrayBuffer.isView(v)) {
       const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
       let h1 = 0x811c9dc5, h2 = 0x01000193;
@@ -71,6 +82,9 @@ function requestKey(req: ReconstructRequest): string {
   });
 }
 
+/** A region at least this share unpainted is an outline drawing: its unpainted inside is paper. */
+const OUTLINE_ONLY_SHARE = 0.4;
+
 function prepareAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, family: NonNullable<CategoryDefinition['anatomy']>): PreparedAnatomy | AnatomyOutcome {
   const input = prepareAnatomyInput({ drawing: req.drawing, assets: req.assets, settings: used }, family);
   const { layout, reason } = analyzeAnatomyDetailed(input);
@@ -79,16 +93,37 @@ function prepareAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
     return { status: 'fallback', reason: `The body parts could not be told apart reliably (${Math.round(layout.confidence * 100)}%): ${layout.notes[0] ?? 'unclear structure'}` };
   }
   const field = textureField(layout);
-  const original = r.texture!;
+  const original = { ...r.texture!, data: r.texture!.data.slice() };
+  const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
+  // An outline the analysis closed (bridged strokes, wider gap closing) but conversion did not leaves an
+  // unpainted interior that the texture filled by bleeding the nearest colour: the ink. Inside a part
+  // that interior is paper. This is the drawing's own state, so it applies to the original too.
+  const empty = input?.empty, L = layout.debug.labels, k = layout.boundaryInk.scale;
+  // Only in regions that are mostly unpainted (an outline drawing): a small unpainted crevice inside a
+  // coloured region keeps the bled body colour, which is what the child painted around it.
+  if (empty && empty.length === original.width * original.height) {
+    const W = original.width, d = original.data, R = layout.debug.regions.length + 1;
+    const labelAt = (i: number) => {
+      const x = Math.floor((i % W) / k), y = Math.floor(Math.floor(i / W) / k);
+      return x < L.width && y < L.height ? L.data[y * L.width + x] : 0;
+    };
+    const total = new Float64Array(R), unpainted = new Float64Array(R);
+    for (let i = 0; i < empty.length; i++) { const l = labelAt(i); if (l) { total[l]++; unpainted[l] += empty[i]; } }
+    for (let i = 0; i < empty.length; i++) {
+      if (!empty[i]) continue;
+      const l = labelAt(i);
+      if (!l || unpainted[l] < OUTLINE_ONLY_SHARE * total[l]) continue;
+      d[i * 4] = paper[0]; d[i * 4 + 1] = paper[1]; d[i * 4 + 2] = paper[2]; d[i * 4 + 3] = 255;
+    }
+  }
   const clean = { ...original, data: original.data.slice() };
   const backUVAt = regionBackUV(field, layout.debug.labels, clean);
-  const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
   const rootLayout = layout.parts.find((p) => p.parent === null) ?? layout.parts[0];
   const inkPx = measureOutlineInk(clean, paper, [rootLayout.rings[0]]);
   const ink = new Uint8Array(clean.width * clean.height);
   eraseBoundaryInk(clean, field, inkPx, layout.debug.labels, layout.debug.decorations, backUVAt, ink);
   eraseOutlineInk(clean, field, inkPx, layout.debug.labels, layout.debug.decorations, backUVAt, ink);
-  return { layout, original: { ...original, data: original.data.slice() }, clean, ink };
+  return { layout, original, clean, ink };
 }
 
 /**
@@ -105,7 +140,12 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
   if (!ANATOMY_FAMILIES_IMPLEMENTED.includes(family)) return { status: 'unsupported' };
   if (!r.ok || r.method !== 'inflate' || !r.texture || !at) return { status: 'fallback', reason: 'The drawing could not be prepared for anatomical volumes.' };
   const controls = anatomyControls(req.settings);
-  const prepared = cache.anatomy ?? (cache.anatomy = prepareAnatomy(req, r, used, family));
+  if (!cache.anatomy) {
+    const key = requestKey(req, true);
+    if (preparedCache?.key !== key) preparedCache = { key, value: prepareAnatomy(req, r, used, family) };
+    cache.anatomy = preparedCache.value;
+  }
+  const prepared = cache.anatomy;
   if ('status' in prepared) return { ...prepared };
   const { layout } = prepared;
   // The main piece is the animal; separate small marks stay as they are and move with the torso.
