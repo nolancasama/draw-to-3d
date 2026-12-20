@@ -9,7 +9,11 @@
   (DESIGN_DECISIONS 2026-12-20). Later on 2026-12-20: construction-ink
   cleanup, independent tapered ears, pressed (not filleted) contacts and an
   11,000-triangle default budget (DESIGN_DECISIONS "Construction-ink
-  cleanup..."). Not integrated into Magic Stationery.
+  cleanup..."). Then six anatomy controls in the lab: ink removal,
+  overlap, joint blending (a crease fillet), ear thickness, hidden completion
+  and joint shading. Also ink-class and zone debug views, and a stage cache
+  (DESIGN_DECISIONS "Anatomy controls..."). Not integrated into Magic
+  Stationery.
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -34,7 +38,8 @@ blocked in this execution environment).
 
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
-  `src/engine/types.ts`, contract version 5 (independent volumes, debug contours
+  `src/engine/types.ts`, contract version 6 (v6: `ConversionSettings.anatomy`
+  controls and their debug data; v5: independent volumes, debug contours
   and collars; the four-influence skin remains additive).
   - Raster-first pipeline: mask → repairs → components → contours → simplify →
     earcut → method build.
@@ -56,8 +61,10 @@ blocked in this execution environment).
   - `volumes.ts` + `build.ts`: each labelled part is an independent closed
     inflated mesh with a cropped local thickness field. Head, torso and neck
     cuts receive tangent-following Hermite completion inside the drawn
-    silhouette (35% added-area cap); appendages extend into their parent.
-    Parts meet as pressed volumes (small geometric flare, CONTACT_FLARE);
+    silhouette (added-area cap from hiddenCompletion, 35% at the default);
+    appendages extend into their parent (reach from partOverlap). Parts meet
+    as pressed volumes by default. jointBlend > 0 adds a crease fillet: a
+    blurred union with the parent's surface, without widening the outline.
     skin collars carry own/parent weights; the rest follows its own bone.
     Ears are tapered closed volumes; side-view ears stand apart in depth and
     are sunk into the curved head. Near/far placement uses rigid mesh offsets. Hidden far legs use
@@ -92,7 +99,13 @@ blocked in this execution environment).
     shares vertex arrays with the result.
   - Debug overlays on the drawing: "Body parts", and "Hidden contours &
     joints" (inferred segments dashed, blend radii in yellow);
-  - an Anatomy row in the Reconstruction panel.
+  - "Ink" (red removed, green kept, yellow ambiguous), "Volume zones"
+    and "Missing silhouette" overlays, and an "Original texture" 3D toggle;
+  - an Anatomy section in Settings: six 0–100 % sliders, Reset, and the
+    250 ms debounced convert. The planner's stage cache makes ink and shading
+    changes take about 20 ms;
+  - Anatomy, Triangles, Time, Body parts and Part thickness rows in the
+    Reconstruction panel.
 - `src/engine/profile/` and its Godot port: unchanged.
 - `src/recognition/`: unchanged (the bundled Quick, Draw! CNN).
 - Tools:
@@ -103,7 +116,12 @@ blocked in this execution environment).
     labelled body / face / fragment.
 
 ## Tests (2026-12-20, NolanPC)
-- `npm run test:engine`: 256 unit tests pass (from PowerShell). Among them:
+- `npm run test:engine`: 261 unit tests pass (from PowerShell). Among them:
+  - `anatomy-controls.test.ts`:
+    - every control changes what it should and nothing else;
+    - extremes stay closed and within budget;
+    - kept marks are never recoloured;
+    - the cache never shares buffers between results;
   - lined cat and dog: both ears survive as tapered/flat closed volumes with
     buried roots; construction lines leave the texture while eyes, whiskers,
     stripes, inner ears and a muzzle stay; the 11,000 budget holds;
@@ -133,8 +151,17 @@ blocked in this execution environment).
     before the ink/ear/budget change), against about 180 ms for the one-body
     build;
   - not yet measured on an N100.
-- Heads, ears and limbs meet their parent with a visible crease. This is
-  intended: they are separate rounded volumes pressed together.
+- Heads, ears and limbs meet their parent with a visible crease at the default
+  (jointBlend 0). This is intended: they are separate rounded volumes pressed
+  together.
+- Joint blending changes a front-view head over a thin torso top only
+  slightly. That join is an occluding edge, not a crease, so there is nothing
+  to fill.
+- Joint shading smoothness changes the normals near contacts strongly (up to
+  about 100°). Most of those vertices sit at the intersection, so on screen
+  it is a subtle shading change.
+- A cold build is about 6% slower than before the controls (hashing, copies,
+  cached debug data). Slider changes are much faster (cached stages).
 - The low quality preset (30,000 triangles) now allows more than medium
   (11,000).
 - Tube methods built with a segment count that is not a multiple of 4 leave

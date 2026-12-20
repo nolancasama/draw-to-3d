@@ -43,8 +43,9 @@ function triangleDistanceSquared(t: Float64Array, i: number, x: number, y: numbe
  * The parent is an inflated part: each drawing-view ray crosses a back and a front surface.
  * Returns distance to that solid (zero inside), or Infinity when farther away than radius.
  * XY buckets restrict both the ray test and exact triangle-distance queries to nearby geometry.
+ * With `normal`, a point outside within radius also gets the nearest triangle's outward unit normal.
  */
-export function createJointSurface(mesh: MeshPart): (point: Vec3, radius: number) => number {
+export function createJointSurface(mesh: MeshPart): (point: Vec3, radius: number, normal?: Vec3) => number {
   const count = mesh.indices.length / 3, triangles = new Float64Array(count * 9);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (let j = 0; j < mesh.indices.length; j++) {
@@ -69,7 +70,7 @@ export function createJointSurface(mesh: MeshPart): (point: Vec3, radius: number
   }
   const seen = new Uint32Array(count);
   let stamp = 0;
-  return (point, radius) => {
+  return (point, radius, normal) => {
     if (!(radius >= 0) || !point.every(Number.isFinite)) return Infinity;
     const [x, y, z] = point;
     if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
@@ -92,12 +93,22 @@ export function createJointSurface(mesh: MeshPart): (point: Vec3, radius: number
     stamp = (stamp + 1) >>> 0;
     if (!stamp) { seen.fill(0); stamp = 1; }
     const limit = radius * radius;
-    let nearest = Infinity;
+    let nearest = Infinity, at = -1;
     for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) for (const j of buckets[iy * width + ix]) {
       if (seen[j] === stamp) continue;
       seen[j] = stamp;
       const d2 = triangleDistanceSquared(triangles, j * 9, x, y, z);
-      if (d2 <= limit && d2 < nearest) nearest = d2;
+      if (d2 <= limit && d2 < nearest) { nearest = d2; at = j; }
+    }
+    if (normal && at >= 0) {
+      // The parent's smooth vertex normals at that triangle (a face normal would show its facets).
+      let nx = 0, ny = 0, nz = 0;
+      for (let k = 0; k < 3; k++) {
+        const v = mesh.indices[at * 3 + k] * 3;
+        nx += mesh.normals[v]; ny += mesh.normals[v + 1]; nz += mesh.normals[v + 2];
+      }
+      const len = Math.hypot(nx, ny, nz) || 1;
+      normal[0] = nx / len; normal[1] = ny / len; normal[2] = nz / len;
     }
     return Math.sqrt(nearest);
   };

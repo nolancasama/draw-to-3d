@@ -1,7 +1,7 @@
 // Public engine API. Pure TypeScript: usable in Node, a Worker or the browser main thread.
 // The worker-backed ConversionClient is in ./worker/client (browser only).
 export * from './types';
-export { defaultSettings, defaultMethodSettings, withMethod, applyQuality, mergeSettings, validateSettings } from './settings';
+export { defaultSettings, defaultMethodSettings, withMethod, applyQuality, mergeSettings, validateSettings, DEFAULT_ANATOMY_CONTROLS, ANATOMY_CONTROL_KEYS, anatomyControls } from './settings';
 export { createDocument, createRaster, renderDocument, renderLayer, applyOp, compositeOver, missingAssets } from './raster/rasterize';
 export type { DirtyRect } from './raster/rasterize';
 export { convert } from './convert';

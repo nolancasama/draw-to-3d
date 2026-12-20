@@ -504,7 +504,7 @@ describe('anatomical build', () => {
   test('engine data carries the rig and part ids; output is deterministic', () => {
     const a = run('anatomy-front-cat'), b = run('anatomy-front-cat');
     const e = toEngineData(a);
-    expect(e.formatVersion).toBe(5);
+    expect(e.formatVersion).toBe(6);
     expect(e.anatomy?.parts.length).toBe(a.anatomy!.parts.length);
     expect(e.parts.every((p) => typeof p.anatomyId === 'string')).toBe(true);
     // Timings differ run to run; everything else must be identical.

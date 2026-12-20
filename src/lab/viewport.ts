@@ -34,6 +34,7 @@ export class Viewport {
   private axes: THREE.AxesHelper;
   private comMarker: THREE.Group;
   private mode: DisplayMode = 'texture';
+  private showOriginal = false;
   private pose: PoseName = 'rest';
   private poseStart = 0;
   private showNormals = false;
@@ -156,6 +157,7 @@ export class Viewport {
     }
     this.comAvailable = !!com?.available;
     this.comMarker.visible = this.showCom && this.comAvailable;
+    this.applyTextureSource();
     this.applyMode();
   }
 
@@ -300,6 +302,16 @@ export class Viewport {
     }
   }
   setNormals(on: boolean): void { this.showNormals = on; this.applyMode(); }
+  /** Shows the drawing's texture before construction ink was removed (anatomy debug data), or the result's. */
+  setOriginalTexture(on: boolean): void { this.showOriginal = on; this.applyTextureSource(); }
+  private applyTextureSource(): void {
+    const t = this.built?.texture, r = this.result;
+    if (!t || !r?.texture) return;
+    const o = r.diagnostics.stages?.anatomy?.originalTexture;
+    const src = this.showOriginal && o && o.width === r.texture.width && o.height === r.texture.height ? o : r.texture;
+    (t.image as { data: Uint8Array }).data = new Uint8Array(src.data.buffer as ArrayBuffer, src.data.byteOffset, src.data.byteLength);
+    t.needsUpdate = true;
+  }
   setBounds(on: boolean): void { this.showBounds = on; this.applyMode(); }
   setCom(on: boolean): void { this.showCom = on; this.comMarker.visible = on && this.comAvailable && !!this.built; }
   setGrid(on: boolean): void { this.grid.visible = on; this.axes.visible = on; }

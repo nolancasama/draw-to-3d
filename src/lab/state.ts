@@ -16,7 +16,15 @@ export interface EditorOptions {
   symmetry: boolean;
 }
 
-export interface DebugOverlays { mask: boolean; rawContours: boolean; simplified: boolean; triangulation: boolean; anatomy: boolean; volumes: boolean }
+export interface DebugOverlays {
+  mask: boolean; rawContours: boolean; simplified: boolean; triangulation: boolean; anatomy: boolean; volumes: boolean;
+  /** Anatomy ink classes: red removed (construction, outline lighter), green kept detail, yellow ambiguous. */
+  inkClasses: boolean;
+  /** Where each volume's outline came from: blue hidden completion, orange buried overlap, purple fillet. */
+  zones: boolean;
+  /** Drawn silhouette no part volume covers (magenta). */
+  missing: boolean;
+}
 
 type Listener = () => void;
 
@@ -31,7 +39,7 @@ export class LabState {
     tool: 'brush', color: [30, 30, 30, 255], width: 12, shapeFilled: true, fillTolerance: 32,
     grid: false, snap: false, gridSize: 25, symmetry: false,
   };
-  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false, volumes: false };
+  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false, volumes: false, inkClasses: false, zones: false, missing: false };
   autoConvert = true;
   /**
    * How the method is chosen. 'auto': from the category (the player's choice, else recognition);

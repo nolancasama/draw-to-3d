@@ -1,4 +1,4 @@
-import { applyQuality, createRegistry, defaultSettings, listMethods, withMethod, type ConversionMethod, type ConversionSettings, type QualityPreset } from '../engine';
+import { anatomyControls, applyQuality, createRegistry, DEFAULT_ANATOMY_CONTROLS, defaultSettings, listMethods, withMethod, type AnatomyControls, type ConversionMethod, type ConversionSettings, type QualityPreset } from '../engine';
 import { hexToRgba, rgbaToHex, type LabState } from './state';
 
 type S = ConversionSettings;
@@ -25,7 +25,26 @@ function sections(state: LabState): Section[] {
   const resetMethod = (s: S, d: S) => { const keep = s.method.method; s.method = withMethod(d, keep).method; s.metersPerPixel = d.metersPerPixel; };
   const seg = (key: string, label: string, min: number, max: number, step = 2): RangeField => ({ kind: 'range', key, label, min, max, step, get: (s) => M(s)[key], set: (s, v) => { M(s)[key] = v; }, fmt: (v) => String(v) });
   const ratio = (key: string, label: string, hint?: string): RangeField => ({ kind: 'range', key, label, min: 0.1, max: 2, step: 0.05, get: (s) => M(s)[key], set: (s, v) => { M(s)[key] = v; }, fmt: (v) => `${v.toFixed(2)}×`, hint });
+  // Anatomy controls, 0-100 %. Moving one reruns only what it changes (the engine caches the rest).
+  const control = (key: keyof AnatomyControls, label: string, hint: string): RangeField => ({
+    kind: 'range', key: `anatomy-${key}`, label, min: 0, max: 100, step: 1, hint,
+    get: (s) => Math.round(anatomyControls(s)[key] * 100),
+    set: (s, v) => { s.anatomy = { ...anatomyControls(s), [key]: v / 100 }; },
+    fmt: (v) => `${Math.round(v)} %`,
+  });
   return [
+    {
+      id: 'anatomy', title: 'Anatomy', reset: (s) => { s.anatomy = { ...DEFAULT_ANATOMY_CONTROLS }; },
+      note: 'For animals built as separate body parts. Changes rebuild from the same drawing.',
+      fields: [
+        control('inkRemoval', 'Construction ink removal', '0 = keep the drawn lines between parts and the outline; 100 = paint them out. Eyes, stripes and other marks always stay.'),
+        control('partOverlap', 'Part overlap', 'How deeply legs, ears and the tail sink into the part they hang from. Low = barely touching, high = deeply embedded.'),
+        control('jointBlend', 'Joint blending', 'Shape only (not the skeleton). 0 = separate rounded volumes with a crease; 100 = smooth transitions.'),
+        control('earInflation', 'Ear thickness', 'Low = thin, flat ears; high = thick, rounded ears. Always tapered towards the tip.'),
+        control('hiddenCompletion', 'Hidden contour completion', 'How much of a head or body is rebuilt behind the part in front of it. 0 = only what is drawn.'),
+        control('normalSmoothing', 'Joint shading smoothness', 'Lighting only, geometry unchanged. Low = a distinct shadow line where parts meet; high = smooth light across.'),
+      ],
+    },
     {
       id: 'shape', title: 'Shape: flat extrusion', show: (s) => manual() && s.method.method === 'extrude', reset: resetMethod,
       fields: [
@@ -323,6 +342,7 @@ function fieldRow(f: Field, state: LabState, changed: (rerender?: boolean) => vo
     input.type = 'range'; input.min = String(f.min); input.max = String(f.max); input.step = String(f.step);
     input.value = String(f.get(s));
     input.dataset.testid = `setting-${f.key}`;
+    val.dataset.testid = `value-${f.key}`;
     input.addEventListener('input', () => {
       f.set(state.settings, Number(input.value));
       val.textContent = f.fmt(Number(input.value));

@@ -5,14 +5,14 @@ import { squaredDistance } from '../pipeline/mask';
 import { inflateMethod } from '../methods/heightfield';
 import { worldX, worldY } from '../methods/shared';
 import type { WorldFrame } from '../methods/types';
-import { defaultMethodSettings } from '../settings';
+import { anatomyControls, defaultMethodSettings } from '../settings';
 import type {
   AnatomyInfo, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
   JointConstraint, MeshPart, RasterImage, Vec3,
 } from '../types';
 import type { AnatomyLayout, LayoutPart } from './layout';
 import type { ThicknessField } from './thickness';
-import { buildPartVolume, type PartVolume } from './volumes';
+import { buildPartVolume, volumeParameters, type PartVolume } from './volumes';
 import { createJointSurface } from './joints';
 
 export const LIMB_DEPTH_SHARE = 0.5;
@@ -59,6 +59,7 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   if (!root) return 'The layout has no root part.';
   const { frame, dx, dy } = opts, mpp = frame.metersPerPixel, scale = layout.boundaryInk.scale;
   const front = layout.view === 'front';
+  const controls = anatomyControls(settings), P = volumeParameters(controls);
   const world = (x: number, y: number, z: number): Vec3 => [worldX(frame, x) - dx, worldY(frame, y) - dy, z];
   const pending = layout.parts.filter((p) => p !== root), order = [root];
   while (pending.length) {
@@ -68,7 +69,7 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   }
   const entries: { lp: LayoutPart; source: 'drawn' | 'inferred'; volume: PartVolume; z: number }[] = [];
   for (const lp of order) {
-    const volume = buildPartVolume(layout, lp, mpp);
+    const volume = buildPartVolume(layout, lp, mpp, controls);
     if (typeof volume === 'string') return volume;
     entries.push({ lp, source: 'drawn', volume, z: 0 });
   }
@@ -107,27 +108,32 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       const reach = volume.inscribedRadius * scale * 0.5;
       for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
         parentHalf = Math.max(parentHalf, parent.volume.localHalfDepthAt(lp.pivot[0] + sx * reach, lp.pivot[1] + sy * reach));
-      if (front && lp.role === 'head') e.z += 0.35 * parentHalf;
+      if (front && lp.role === 'head') e.z += 0.35 * P.overlapDepth * parentHalf;
       else if (!front && lp.role === 'ear' && /-(near|far)$/.test(lp.id)) {
         // Side-view ears stand apart on the head's round top, not on its thin outline: read the head's
         // depth a little inside the root, and set each ear well out towards its own side.
         const inward = parent.volume.inscribedRadius * scale * 0.4;
         const inner = parent.volume.localHalfDepthAt(lp.pivot[0] - lp.axis[0] * inward, lp.pivot[1] - lp.axis[1] * inward);
         const half = Math.max(parentHalf, inner);
-        const offset = Math.max(0, Math.min(half - volume.halfDepth, 0.45 * half));
+        const offset = Math.max(0, Math.min(half - volume.halfDepth, 0.45 * P.overlapDepth * half));
         e.z += /-far$/.test(lp.id) ? -offset : offset;
         // Out at that depth the round head has already curved down: sink the ear along its axis until
         // its root is inside the head, so it stands embedded instead of on a ridge above the surface.
-        const need = offset + 0.5 * volume.halfDepth, maxSink = volume.inscribedRadius * scale * 1.2;
+        // Part overlap sets how deep: half the ear's depth inside at the default, its whole depth at most.
+        const need = offset + Math.min(1, 2 * controls.partOverlap) * volume.halfDepth, maxSink = volume.inscribedRadius * scale * 1.2;
         for (sink = 0; sink < maxSink; sink += scale * 0.5)
           if (parent.volume.localHalfDepthAt(lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink) >= need) break;
         sink = Math.min(sink, maxSink);
       } else if (lp.role === 'leg' && (front || /-(near|far)$/.test(lp.id))) {
         const room = Math.max(0, parentHalf - volume.halfDepth * 0.6);
-        const offset = Math.min(room, LIMB_DEPTH_SHARE * parentHalf);
+        const offset = Math.min(room, LIMB_DEPTH_SHARE * P.overlapDepth * parentHalf);
         e.z += /-far$/.test(lp.id) ? -offset : offset;
       }
     }
+    // The fillet reads the parent's surface where this part's own depth placement put it. Ears stay
+    // separate pointed volumes (their sink moves them off their drawn coordinates).
+    volume.contact.parentHalfAt = parent && lp.role !== 'ear' ? (x, y) => parent.volume.localHalfDepthAt(x, y) : null;
+    volume.contact.dz = parent ? parent.z - e.z : 0;
     const representative = opts.texture ? volume.representativeUV(opts.texture) : null;
     const shape = { componentIndex: j, rings: volume.rings, capIndices: new Uint32Array(0) };
     const g = inflateMethod.build(shape, method, {
@@ -197,10 +203,13 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       blendRadius: blend,
     });
     if (opts.debug) {
-      layout.debug.volumes!.push({ partId: lp.id, mode: volume.mode, ring: Float32Array.from(volume.rings[0]), inferred: volume.inferred.slice() });
+      const c = volume.crop;
+      layout.debug.volumes!.push({ partId: lp.id, mode: volume.mode, ring: Float32Array.from(volume.rings[0]), inferred: volume.inferred.slice(),
+        zones: { x: c.x, y: c.y, width: c.width, height: c.height, scale: c.scale, data: volume.zones.slice() }, halfDepthM: volume.halfDepth });
       if (lp.parent) layout.debug.joints!.push({ partId: lp.id, parentId: lp.parent, pivot: [...lp.pivot], blendRadiusPx: volume.blendRadius * scale });
     }
   }
+  if (opts.debug && triangles <= settings.limits.maxTriangles) layout.debug.missing = missingSilhouette(layout, entries.filter((e) => e.source === 'drawn').map((e) => e.volume));
   if (triangles > settings.limits.maxTriangles) {
     const next = Math.max(8, Math.floor(method.resolution * Math.sqrt(0.85 * settings.limits.maxTriangles / triangles)));
     if (next >= method.resolution) return `The anatomical parts exceed the ${settings.limits.maxTriangles} triangle limit.`;
@@ -212,6 +221,49 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     parts: meshes, collision, notes, triangles,
     anatomy: { family: layout.family, view: layout.view, status: layout.status, confidence: layout.confidence, parts: rig, inferred },
   };
+}
+
+/**
+ * Shading continuity at contacts (normals only; positions untouched): near its parent's surface, a
+ * part's normals lean towards the parent's, so light runs on across the crease instead of breaking
+ * at it. Applied after the build, so changing it never rebuilds geometry. In place.
+ */
+export function smoothContactNormals(parts: MeshPart[], rig: AnatomyPart[], settings: ConversionSettings): void {
+  const controls = anatomyControls(settings), P = volumeParameters(controls);
+  if (controls.normalSmoothing <= 0) return;
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const surfaces = new Map<string, ReturnType<typeof createJointSurface>>();
+  for (const a of rig) {
+    const mesh = byId.get(a.meshPartId), parentRig = a.parent ? rig.find((q) => q.id === a.parent) : undefined;
+    const parent = parentRig ? byId.get(parentRig.meshPartId) : undefined;
+    const blend = a.blendRadius ?? 0;
+    if (!mesh || !parent || !(blend > 0)) continue;
+    let surface = surfaces.get(parent.id);
+    if (!surface) { surface = createJointSurface(parent); surfaces.set(parent.id, surface); }
+    const radius = Math.max(blend, P.flare > 0 ? blend * P.blendRadius : 0), n: Vec3 = [0, 0, 0];
+    const pos = mesh.positions, nrm = mesh.normals;
+    for (let v = 0; v < pos.length / 3; v++) {
+      const distance = surface([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], radius, n);
+      if (!(distance > 0 && distance < radius)) continue; // inside the parent (hidden) or beyond reach
+      const t = 1 - distance / radius, w = controls.normalSmoothing * t * t;
+      const nx = nrm[v * 3] * (1 - w) + n[0] * w, ny = nrm[v * 3 + 1] * (1 - w) + n[1] * w, nz = nrm[v * 3 + 2] * (1 - w) + n[2] * w;
+      const len = Math.hypot(nx, ny, nz);
+      if (len > 1e-6) { nrm[v * 3] = nx / len; nrm[v * 3 + 1] = ny / len; nrm[v * 3 + 2] = nz / len; }
+    }
+  }
+}
+
+/** Analysis pixels of the drawn regions (labels > 0) that no part volume covers. */
+function missingSilhouette(layout: AnatomyLayout, volumes: PartVolume[]): { width: number; height: number; data: Uint8Array } {
+  const L = layout.debug.labels, covered = new Uint8Array(L.data.length);
+  for (const v of volumes) {
+    const c = v.crop;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++)
+      if (c.mask[y * c.width + x]) covered[(y + c.y) * L.width + x + c.x] = 1;
+  }
+  const data = new Uint8Array(L.data.length);
+  for (let i = 0; i < data.length; i++) data[i] = L.data[i] && !covered[i] ? 1 : 0;
+  return { width: L.width, height: L.height, data };
 }
 
 /**
@@ -253,7 +305,7 @@ export function regionBackUV(field: ThicknessField, labels: AnatomyLayout['debug
  * nothing to do. In place; returns the number of pixels recoloured.
  */
 export function eraseOutlineInk(texture: RasterImage, field: ThicknessField, inkPx: number, labels: AnatomyLayout['debug']['labels'], decorations: AnatomyLayout['debug']['decorations'],
-  interiorUV: (x: number, y: number) => [number, number] | null): number {
+  interiorUV: (x: number, y: number) => [number, number] | null, classes?: Uint8Array): number {
   if (inkPx < 1) return 0;
   const W = texture.width, H = texture.height, N = W * H, d = texture.data, k = field.scale;
   const FW = field.width, FH = field.height;
@@ -341,6 +393,8 @@ export function eraseOutlineInk(texture: RasterImage, field: ThicknessField, ink
     }
     ring = Int32Array.from(next);
   }
+  // Recorded as outline ink: outline-coloured pixels in the band, and any mark or ambiguous pixel it recolours.
+  if (classes) for (let i = 0; i < N; i++) if (fill[i] && (classes[i] >= 3 || (!classes[i] && outlineLike(i) && field.dist[cell(i % W, Math.floor(i / W))] > 0))) classes[i] = 2;
   // Each pixel (outside ones too: the rim samples just past the edge) takes its nearest part's colour.
   const owner = new Uint16Array(N), fills = new Map<number, [number, number, number] | null>();
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -398,7 +452,7 @@ function inpaint(texture: RasterImage, mark: Uint8Array, owner: Uint16Array, avo
  * seams and labels are only read. In place; returns the number of pixels recoloured.
  */
 export function eraseBoundaryInk(texture: RasterImage, field: ThicknessField, inkPx: number, labels: AnatomyLayout['debug']['labels'],
-  decorations: AnatomyLayout['debug']['decorations'], interiorUV: (x: number, y: number) => [number, number] | null): number {
+  decorations: AnatomyLayout['debug']['decorations'], interiorUV: (x: number, y: number) => [number, number] | null, classes?: Uint8Array): number {
   const W = texture.width, H = texture.height, N = W * H, d = texture.data, k = field.scale;
   const FW = labels.width, FH = labels.height, L = labels.data;
   const cell = (x: number, y: number) => Math.min(FH - 1, Math.floor(y / k)) * FW + Math.min(FW - 1, Math.floor(x / k));
@@ -536,6 +590,16 @@ export function eraseBoundaryInk(texture: RasterImage, field: ThicknessField, in
   }
   let count = 0;
   for (let i = 0; i < N; i++) count += mark[i];
+  if (classes) for (let i = 0; i < N; i++) {
+    const label = labelAt[i];
+    if (mark[i]) classes[i] = 1;
+    else if (!label || rampLen2[label] <= 0) continue;
+    else if (keep[i]) {
+      // A kept mark's own ink: anything clearly off its part's fill colour.
+      const p = 4 * i;
+      if (Math.abs(d[p] - fillR[label]) + Math.abs(d[p + 1] - fillG[label]) + Math.abs(d[p + 2] - fillB[label]) >= 60) classes[i] = 3;
+    } else if (near[i] && inkClass[i] === 2) classes[i] = 4;
+  }
   if (!count) return 0;
   // Fill from the clean fill colour of the same part first: no colour crosses the join.
   inpaint(texture, mark, labelAt, markBoxes(decorations, W, H));

@@ -2,17 +2,18 @@
 // Recognition (optional) -> category -> family -> ordered method chain -> first method that works.
 // Every fallback is recorded with its reason; a fallback never claims a capability it lacks.
 import { analyzeAnatomyDetailed, prepareAnatomyInput } from '../anatomy/analyze';
-import { buildAnatomy, eraseBoundaryInk, eraseOutlineInk, regionBackUV } from '../anatomy/build';
+import { buildAnatomy, eraseBoundaryInk, eraseOutlineInk, regionBackUV, smoothContactNormals, type AnatomyBuild } from '../anatomy/build';
+import type { AnatomyLayout } from '../anatomy/layout';
 import { measureOutlineInk } from '../methods/shared';
 import { ANATOMY_FAMILIES_IMPLEMENTED, ANATOMY_MIN_CONFIDENCE } from '../anatomy/layout';
 import { textureField } from '../anatomy/thickness';
 import type { WorldFrame } from '../methods/types';
 import { convert } from '../convert';
 import { computeProperties } from '../mesh/properties';
-import { defaultMethodSettings } from '../settings';
+import { anatomyControls, defaultMethodSettings } from '../settings';
 import { tryMultipart } from './multipart';
 import type {
-  ConversionMethod, ConversionResult, ConversionSettings, ConvertRequest, Diagnostic, DrawingDocument, MethodSettings, RGBA,
+  ConversionMethod, ConversionResult, ConversionSettings, ConvertRequest, Diagnostic, DrawingDocument, MethodSettings, RasterImage, RGBA,
   RecognitionResult, ReconstructionInfo,
 } from '../types';
 import {
@@ -45,43 +46,94 @@ export interface ReconstructRequest extends ConvertRequest {
 type AnatomyOutcome = { status: 'built' | 'fallback' | 'unsupported' | 'off' | null; reason?: string; inferred?: string[] };
 type Placement = { frame: WorldFrame; dx: number; dy: number };
 
-/**
- * Replaces an organic single-body result with anatomical parts when the category has an implemented
- * body plan and the drawing segments reliably. Mutates r only on success.
- */
-function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, category: CategoryDefinition | null, at: Placement | null): AnatomyOutcome {
-  const family = category?.anatomy;
-  if (!family) return { status: null };
-  if (req.anatomy === 'off') return { status: 'off' };
-  if (!ANATOMY_FAMILIES_IMPLEMENTED.includes(family)) return { status: 'unsupported' };
-  if (!r.ok || r.method !== 'inflate' || !r.texture || !at) return { status: 'fallback', reason: 'The drawing could not be prepared for anatomical volumes.' };
+/** The anatomy stages no control changes: segmentation and the cleaned texture (cached per drawing). */
+interface PreparedAnatomy { layout: AnatomyLayout; original: RasterImage; clean: RasterImage; ink: Uint8Array }
+/** Slider-independent results of the last request, so moving an anatomy control reruns only what it changes. */
+interface StageCache {
+  key: string;
+  planned: Planned;
+  anatomy?: PreparedAnatomy | AnatomyOutcome;
+  build?: { key: string; b: AnatomyBuild | string };
+}
+let stageCache: StageCache | null = null;
+
+/** Content key of a request without its anatomy controls (typed arrays hashed, not stringified). */
+function requestKey(req: ReconstructRequest): string {
+  return JSON.stringify(req, function (this: unknown, k, v) {
+    if (k === 'anatomy' && this === req.settings) return undefined;
+    if (ArrayBuffer.isView(v)) {
+      const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+      let h1 = 0x811c9dc5, h2 = 0x01000193;
+      for (let i = 0; i < bytes.length; i++) { h1 = Math.imul(h1 ^ bytes[i], 16777619); h2 = Math.imul(h2 + bytes[i], 2654435761) ^ (h2 >>> 13); }
+      return `#${bytes.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+    }
+    return typeof v === 'function' ? undefined : v;
+  });
+}
+
+function prepareAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, family: NonNullable<CategoryDefinition['anatomy']>): PreparedAnatomy | AnatomyOutcome {
   const input = prepareAnatomyInput({ drawing: req.drawing, assets: req.assets, settings: used }, family);
   const { layout, reason } = analyzeAnatomyDetailed(input);
   if (!layout) return { status: 'fallback', reason: reason ?? 'The drawing could not be divided into body parts.' };
   if (layout.confidence < ANATOMY_MIN_CONFIDENCE) {
     return { status: 'fallback', reason: `The body parts could not be told apart reliably (${Math.round(layout.confidence * 100)}%): ${layout.notes[0] ?? 'unclear structure'}` };
   }
-  // Keep the original result intact until every independent volume and the combined budget pass.
   const field = textureField(layout);
-  const texture = { ...r.texture, data: r.texture.data.slice() };
-  const backUVAt = regionBackUV(field, layout.debug.labels, texture);
+  const original = r.texture!;
+  const clean = { ...original, data: original.data.slice() };
+  const backUVAt = regionBackUV(field, layout.debug.labels, clean);
   const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
   const rootLayout = layout.parts.find((p) => p.parent === null) ?? layout.parts[0];
-  const ink = measureOutlineInk(texture, paper, [rootLayout.rings[0]]);
-  eraseBoundaryInk(texture, field, ink, layout.debug.labels, layout.debug.decorations, backUVAt);
-  eraseOutlineInk(texture, field, ink, layout.debug.labels, layout.debug.decorations, backUVAt);
+  const inkPx = measureOutlineInk(clean, paper, [rootLayout.rings[0]]);
+  const ink = new Uint8Array(clean.width * clean.height);
+  eraseBoundaryInk(clean, field, inkPx, layout.debug.labels, layout.debug.decorations, backUVAt, ink);
+  eraseOutlineInk(clean, field, inkPx, layout.debug.labels, layout.debug.decorations, backUVAt, ink);
+  return { layout, original: { ...original, data: original.data.slice() }, clean, ink };
+}
+
+/**
+ * Replaces an organic single-body result with anatomical parts when the category has an implemented
+ * body plan and the drawing segments reliably. Mutates r only on success. The anatomy controls never
+ * change the 2D analysis; with `cache` (this request's slider-independent stages) only the stages a
+ * control affects run again: the texture blend (inkRemoval), the normals (normalSmoothing), or the volumes.
+ */
+function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, category: CategoryDefinition | null, at: Placement | null,
+  cache: StageCache): AnatomyOutcome {
+  const family = category?.anatomy;
+  if (!family) return { status: null };
+  if (req.anatomy === 'off') return { status: 'off' };
+  if (!ANATOMY_FAMILIES_IMPLEMENTED.includes(family)) return { status: 'unsupported' };
+  if (!r.ok || r.method !== 'inflate' || !r.texture || !at) return { status: 'fallback', reason: 'The drawing could not be prepared for anatomical volumes.' };
+  const controls = anatomyControls(req.settings);
+  const prepared = cache.anatomy ?? (cache.anatomy = prepareAnatomy(req, r, used, family));
+  if ('status' in prepared) return { ...prepared };
+  const { layout } = prepared;
   // The main piece is the animal; separate small marks stay as they are and move with the torso.
   const main = r.parts.reduce((a, p) => (p.indices.length > a.indices.length ? p : a), r.parts[0]);
-  let b: ReturnType<typeof buildAnatomy>;
   // The separate marks keep their triangles; the body parts get the rest of the budget.
   const markTriangles = r.parts.reduce((sum, p) => sum + (p === main ? 0 : p.indices.length / 3), 0);
-  const partBudget = { ...used, limits: { ...used.limits, maxTriangles: Math.max(1, used.limits.maxTriangles - markTriangles) } };
-  try {
-    b = buildAnatomy(layout, partBudget, { inferHiddenLegs: req.inferHiddenLegs !== false, ...at, texture, debug: req.debug });
-  } catch (error) {
-    return { status: 'fallback', reason: `The part volumes could not be built: ${error instanceof Error ? error.message : String(error)}` };
+  const partBudget = { ...used, anatomy: controls, limits: { ...used.limits, maxTriangles: Math.max(1, used.limits.maxTriangles - markTriangles) } };
+  const { inkRemoval: _ink, normalSmoothing: _normals, ...geometry } = controls;
+  const buildKey = JSON.stringify(geometry);
+  if (cache.build?.key !== buildKey) {
+    let built: AnatomyBuild | string;
+    try {
+      // UVs are chosen on the fully cleaned texture, so the ink control never moves geometry or UVs.
+      built = buildAnatomy(layout, partBudget, { inferHiddenLegs: req.inferHiddenLegs !== false, ...at, texture: prepared.clean, debug: true });
+    } catch (error) {
+      return { status: 'fallback', reason: `The part volumes could not be built: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    cache.build = { key: buildKey, b: built };
   }
-  if (typeof b === 'string') return { status: 'fallback', reason: b };
+  if (typeof cache.build.b === 'string') return { status: 'fallback', reason: cache.build.b };
+  // The cached build stays pristine: this result gets its own copy to place and shade.
+  const b: AnatomyBuild = structuredClone(cache.build.b);
+  smoothContactNormals(b.parts, b.anatomy.parts, partBudget);
+  // Construction ink: fade from the drawing to the cleaned texture. Untouched pixels are equal in both.
+  const texture = { ...prepared.original, data: prepared.original.data.slice() };
+  const s = controls.inkRemoval, o = prepared.original.data, c = prepared.clean.data, t = texture.data;
+  if (s >= 1) t.set(c);
+  else if (s > 0) for (let i = 0; i < t.length; i++) if (o[i] !== c[i]) t[i] = Math.round(o[i] + (c[i] - o[i]) * s);
   const extras = r.parts.filter((p) => p !== main).map((p) => {
     const weights = new Float32Array(p.positions.length / 3 * 4);
     for (let v = 0; v < p.positions.length / 3; v++) weights[v * 4] = 1;
@@ -130,7 +182,10 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
   const hidden = b.anatomy.parts.filter((p) => p.source === 'inferred').length;
   r.diagnostics.messages.push(...b.notes, { severity: 'info', code: 'ANATOMY_BUILT',
     message: `Built as ${drawn.length} separate closed anatomical volumes (${drawn.join(', ')}) with local flare collars${hidden ? `, plus ${hidden} hidden ${hidden === 1 ? 'leg' : 'legs'}` : ''}. Overlapping joints are excluded from aggregate volume and mass.` });
-  if (req.debug && r.diagnostics.stages) r.diagnostics.stages.anatomy = layout.debug;
+  if (req.debug && r.diagnostics.stages) r.diagnostics.stages.anatomy = {
+    ...structuredClone(layout.debug), ink: { width: texture.width, height: texture.height, data: prepared.ink.slice() },
+    originalTexture: { ...prepared.original, data: prepared.original.data.slice() },
+  };
   return { status: 'built', inferred: b.anatomy.inferred };
 }
 export type ReconstructionStyle = 'drawing' | 'standardized';
@@ -199,7 +254,32 @@ function inferredFor(r: ConversionResult, s: ConversionSettings): string[] {
   return out;
 }
 
+/** Everything reconstruct() decides before the anatomy attempt. No anatomy control changes it. */
+interface Planned {
+  category: CategoryDefinition | null; confidence: number | null; source: ReconstructionInfo['source'];
+  alternatives: ReconstructionInfo['alternatives']; needsConfirmation: boolean; family: FamilyDefinition | null;
+  preferred: MethodStep | null; chain: MethodStep[]; fallbacks: ReconstructionInfo['fallbacks']; extraMessages: Diagnostic[];
+  result: ConversionResult; usedSettings: ConversionSettings; placement: Placement | null;
+  multipartInferred: string[] | null;
+}
+
 export function reconstruct(req: ReconstructRequest): ConversionResult {
+  const started = performance.now();
+  const key = requestKey(req);
+  // The last request's slider-independent stages are reused when only anatomy controls changed.
+  if (stageCache?.key !== key) stageCache = { key, planned: plan(req) };
+  const cache = stageCache;
+  const { category, confidence, source, alternatives, needsConfirmation, family, preferred, chain, usedSettings, placement, multipartInferred } = cache.planned;
+  const fallbacks = cache.planned.fallbacks.map((f) => ({ ...f }));
+  const extraMessages = cache.planned.extraMessages.map((m) => ({ ...m }));
+  const selection = req.selection ?? 'auto';
+  const classifier = req.recognition?.classifier ?? null;
+  const r: ConversionResult = structuredClone(cache.planned.result);
+  const anatomy = selection === 'auto' ? attemptAnatomy(req, r, usedSettings, category, placement, cache) : { status: (category?.anatomy ? 'off' : null) as AnatomyOutcome['status'] };
+  return finish(req, r, { category, confidence, source, alternatives, needsConfirmation, family, preferred, chain, fallbacks, extraMessages, usedSettings, classifier, anatomy, started, multipartInferred });
+}
+
+function plan(req: ReconstructRequest): Planned {
   const reg = createRegistry(req.categories ?? []);
   const base = req.settings;
   const selection = req.selection ?? 'auto';
@@ -256,8 +336,11 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
     if (r.ok || i === chain.length - 1 || !blocking || !RETRYABLE.has(blocking.code)) { result = r; usedSettings = s; break; }
     fallbacks.push({ method: chain[i].method, reason: blocking.message });
   }
-  const r = result!;
-  const anatomy = selection === 'auto' ? attemptAnatomy(req, r, usedSettings, category, placement) : { status: (category?.anatomy ? 'off' : null) as AnatomyOutcome['status'] };
+  return { category, confidence, source, alternatives, needsConfirmation, family, preferred, chain, fallbacks, extraMessages, result: result!, usedSettings, placement, multipartInferred: multipart?.inferred ?? null };
+}
+
+function finish(req: ReconstructRequest, r: ConversionResult, p: Omit<Planned, 'result' | 'placement'> & { classifier: string | null; anatomy: AnatomyOutcome; started: number }): ConversionResult {
+  const { category, confidence, source, alternatives, needsConfirmation, family, preferred, chain, fallbacks, extraMessages, usedSettings, classifier, anatomy, multipartInferred } = p;
   const requested = chain[0].method;
   const used = usedSettings.method.method;
   const hollow = r.parts.some((p) => p.capacity !== undefined);
@@ -299,7 +382,7 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
   r.reconstruction = {
     source, category: category?.id ?? null, categoryName: category?.name ?? null, confidence, alternatives, needsConfirmation,
     family: family?.id ?? null, requestedMethod: requested, usedMethod: used, fallbacks,
-    inferred: !r.ok ? [] : anatomy.status === 'built' ? anatomy.inferred ?? [] : multipart?.inferred ?? (preserved ? [
+    inferred: !r.ok ? [] : anatomy.status === 'built' ? anatomy.inferred ?? [] : multipartInferred ?? (preserved ? [
       'The front retains its drawn silhouette and projected colour. Depth is inferred from the outline and category.',
       usedSettings.method.backFace === 'solid' ? 'The back uses your selected solid colour.' : 'Unseen back surfaces use a representative interior colour, not a mirrored drawing.',
     ] : inferredFor(r, usedSettings)),
@@ -308,6 +391,8 @@ export function reconstruct(req: ReconstructRequest): ConversionResult {
     anatomy: anatomy.status,
     registryVersion: REGISTRY_VERSION, classifier,
   };
+  // The whole reconstruction, cached stages included (convert() timed only the single-body build).
+  r.diagnostics.totalMs = performance.now() - p.started;
   return r;
 }
 

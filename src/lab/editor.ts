@@ -1,6 +1,6 @@
 // Drawing workspace. Pixels come from the engine's deterministic rasterizer; Canvas2D is used
 // only for transient previews (the stroke being drawn, shape rubber bands, grid, overlays).
-import { applyOp, compositeOver, createRaster, renderLayer, type DrawOp, type Point, type RasterImage, type RGBA } from '../engine';
+import { applyOp, compositeOver, createRaster, renderLayer, type AnatomyDebug, type DrawOp, type Point, type RasterImage, type RGBA } from '../engine';
 import { History, rgbaToHex, type LabState } from './state';
 import { PART_COLORS } from './partColors';
 
@@ -329,6 +329,33 @@ export class Editor {
     if (ed.shapeFilled) { c.fillStyle = css; c.fill(); } else { c.strokeStyle = css; c.lineWidth = ed.width; c.stroke(); }
   }
 
+  /** Paints a class grid (one class per cell) at `scale` document px per cell, offset by (x, y) cells. */
+  private paintGrid(c: CanvasRenderingContext2D, grid: { width: number; height: number; data: Uint8Array }, colors: Record<number, [number, number, number, number]>, scale: number, x = 0, y = 0): void {
+    const img = new ImageData(grid.width, grid.height);
+    for (let i = 0; i < grid.data.length; i++) {
+      const col = colors[grid.data[i]];
+      if (!col) continue;
+      const p = i * 4;
+      img.data[p] = col[0]; img.data[p + 1] = col[1]; img.data[p + 2] = col[2]; img.data[p + 3] = col[3];
+    }
+    const tmp = document.createElement('canvas');
+    tmp.width = grid.width; tmp.height = grid.height;
+    tmp.getContext('2d')!.putImageData(img, 0, 0);
+    c.imageSmoothingEnabled = false;
+    c.drawImage(tmp, x * scale, y * scale, grid.width * scale, grid.height * scale);
+  }
+
+  /** Anatomy debug maps: ink classes, volume zones and missing silhouette. */
+  private drawAnatomyMaps(c: CanvasRenderingContext2D, an: AnatomyDebug, maskScale: number): void {
+    const ov = this.state.overlays;
+    if (ov.zones) for (const v of an.volumes ?? []) {
+      if (v.zones) this.paintGrid(c, v.zones, { 2: [40, 110, 255, 150], 3: [255, 140, 0, 150], 4: [150, 60, 220, 150] }, v.zones.scale, v.zones.x, v.zones.y);
+    }
+    if (ov.missing && an.missing) this.paintGrid(c, an.missing, { 1: [230, 0, 200, 190] }, maskScale);
+    // The ink map is on the texture grid: the result texture spans the document.
+    if (ov.inkClasses && an.ink) this.paintGrid(c, an.ink, { 1: [230, 20, 20, 235], 2: [255, 120, 120, 170], 3: [0, 190, 60, 235], 4: [255, 215, 0, 235] }, this.state.doc.width / an.ink.width);
+  }
+
   private drawDebug(c: CanvasRenderingContext2D): void {
     const st = this.state.result?.diagnostics.stages;
     const ov = this.state.overlays;
@@ -424,6 +451,7 @@ export class Editor {
         c.fillStyle = '#ff6d00'; c.fillRect(jn.pivot[0] - 2.5, jn.pivot[1] - 2.5, 5, 5);
       }
     }
+    if (an && (ov.inkClasses || ov.zones || ov.missing)) this.drawAnatomyMaps(c, an, st.maskScale);
     if (ov.simplified) {
       c.lineWidth = 2;
       for (const k of st.simplifiedContours) {

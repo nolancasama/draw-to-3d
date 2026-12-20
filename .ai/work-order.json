@@ -1,48 +1,45 @@
 {
-  "id": "anatomy-analyze-fix1",
-  "sliceOf": "anatomy-reconstruction",
-  "continues": "a213b77d-f293-4828-aa99-8386c9573d8f",
-  "task": "Correct the quadruped anatomy analysis (src/engine/anatomy/) so it works on real children's drawings, not only the synthetic fixtures. Claude ran the tests and a new probe on NolanPC; results below. You can now run the analysis yourself: `npm run anatomy:probe` (tsc -> CommonJS -> plain Node, no esbuild, so it works in your sandbox). Iterate with it.",
+  "id": "anatomy-lab-controls",
+  "task": "Add an Anatomy Settings panel, anatomy debug views and reconstruction stats to the draw-to-3d lab (src/lab/, src/main.ts), on top of the engine interface Claude has already implemented and frozen (contract v6). The engine side is done and tested: do not change src/engine/.",
   "requirements": [
-    "Observed on NolanPC with your code: npm run test:engine 209/212; failures: anatomy-oversized-head and anatomy-messy-gap return null (3 tests). Probe: real held-out Quick, Draw! full-body animals build in 1/24 cases; 17 of 43 held-out drawings return null; analysis takes 50-80 ms for many items (target well under 30 ms; the N100 Chromebook is 2-3x slower).",
-    "New ground truth: tests/fixtures/quickdraw-animals.json holds 43 held-out real drawings (dog, cat, horse) and tests/fixtures/quickdraw-animals-labels.json labels them body / face / fragment by eye. The probe prints `score`: bodyBuilt (a 'body' drawing analysed with confidence >= 0.5, a head and >= 2 legs), bodyMissed, faceWithLegs. Target: bodyBuilt >= 17/24, faceWithLegs empty, all 8 synthetic fixtures non-null with their expected roles and views. Report the final score, and do not edit the label file or tune on a single drawing id.",
-    "Key observation from the drawings: real full-body animals are almost always ONE continuous outline with legs, head and tail drawn as part of it (horses, dog-6, dog-10), often slightly open at the bottom (horse-2, horse-11), sometimes with legs as single lines (dog-9, horse-14), with a mane/zigzag scribble (horse-8, horse-13) or a separate eye dot. After fill-enclosed they are a single silhouette: constrictions (neck, leg gaps between drawn leg outlines, single-line legs) are the main cue for real drawings, not ink-enclosed regions. Make that path robust.",
-    "Remove the whole-drawing give-ups: (a) analyze.ts:31 requires exactly one component; instead analyse the main component (>= 80% of foreground area, as the single-object methods do) and treat small separate components as decorations (eye dots, whiskers, scribbles). (b) analyze.ts:72 returns null when one leg/tail centre line fails; instead drop that part into its parent (status 'partial', a note). (c) analyze.ts:16 swallows exceptions as null: keep never-throw, but return a reason. Add `analyzeAnatomyDetailed(input): { layout: AnatomyLayout | null; reason: string | null }` (analyzeAnatomy stays as a thin wrapper) so the planner can report WHY it fell back and the probe can print it; add the reason to the probe output.",
-    "Face-only drawings (most Quick, Draw! cats, half the dogs): one big round region with ears and no body/legs. They must not be given legs or a torso they do not have. Return null with reason 'Only a head was drawn' (or a low-confidence layout) so the planner falls back to organic inflation.",
-    "Single-line legs/tails (a stroke not enclosing area) must still become legs/tails: their centre line is the stroke, their width is the stroke width; record a note so the build slice can give them a minimum radius.",
-    "boundaryInk must contain only DRAWN ink that separated parts. Constriction cuts on a filled silhouette with no internal line must add ~0 px (anatomy-filled-cat currently reports 2147 px).",
-    "Per-part confidence must differ by evidence (currently every part copies the overall value).",
-    "Performance: analysis median <= 25 ms and max <= 40 ms on NolanPC over all probe items (report the probe's summary). Reuse buffers, avoid repeated full-grid passes per candidate region.",
-    "Update tests/unit/anatomy.test.ts: fix the two failing synthetic fixtures (fix the analysis, not the expectations, unless an expectation is wrong; say which), and add a test over the held-out fixtures that asserts bodyBuilt >= 17/24 and no face gets legs, so a regression is caught. Keep determinism tests.",
-    "Append any new thresholds and rules (main-component rule, face-only rule, single-line legs) to the 2026-12-19 entry in DESIGN_DECISIONS.md, with the final probe score and timings and the machine name."
+    "Frozen engine interface (read src/engine/types.ts around `AnatomyControls` and `AnatomyDebug`, and src/engine/settings.ts): `ConversionSettings.anatomy?: AnatomyControls` with six 0..1 numbers inkRemoval, partOverlap, jointBlend, earInflation, hiddenCompletion, normalSmoothing. `DEFAULT_ANATOMY_CONTROLS`, `ANATOMY_CONTROL_KEYS`, `anatomyControls(settings)` are exported from src/engine (index.ts). defaultSettings() already includes anatomy defaults; mergeSettings fills them for older project files. With reconstruct(..., debug: true), `result.diagnostics.stages.anatomy` (AnatomyDebug) now also has: `ink` (texture-grid Uint8Array: 0 none, 1 construction line removed, 2 outer outline removed, 3 intentional detail kept, 4 ambiguous kept), `originalTexture` (RasterImage before ink removal), `volumes[i].zones` (analysis-pixel crop {x,y,width,height,scale,data}: 0 outside, 1 drawn, 2 hidden contour completion, 3 buried overlap into neighbour, 4 reserved for fillet, currently unused) and `volumes[i].halfDepthM`, and `missing` (labels-grid Uint8Array: 1 = drawn silhouette pixel no part volume covers). The engine caches slider-independent stages inside the worker, so changing only anatomy controls is fast (ink or normals only: ~20-70 ms; geometry: ~150 ms).",
+    "Anatomy Settings panel in the settings sidebar (its own section, titled 'Anatomy', with one line saying it applies to animals built as body parts). Six range sliders 0-100 % with these labels, in this order: 'Construction ink removal' (inkRemoval), 'Part overlap' (partOverlap), 'Joint blending' (jointBlend), 'Ear thickness' (earInflation), 'Hidden contour completion' (hiddenCompletion), 'Joint shading smoothness' (normalSmoothing). Each shows its current value as a whole percent next to it and has a one-line title tooltip of what 0 and 100 mean (see the doc comments in AnatomyControls). A 'Reset to defaults' button restores DEFAULT_ANATOMY_CONTROLS. Values are written to state.settings.anatomy (0..1) and trigger the existing debounced settingsChanged()/scheduleConvert path (250 ms); while dragging (input events) the value label updates live and the convert is debounced; do not convert on every input event without the debounce. The values persist across drawing edits, gallery loads that do not change settings, save/open project (already in settings), and are unchanged by quality preset changes.",
+    "Debug views. 2D overlays on the drawing canvas (extend DebugOverlays in src/lab/state.ts and the existing overlay toggles and drawing code in src/lab/editor.ts, next to the existing 'anatomy' and 'volumes' overlays): (a) 'Ink classes': red = classes 1 (construction) and 2 (outline; a lighter or semi-transparent red), green = 3 (intentional detail), yellow = 4 (ambiguous); drawn from AnatomyDebug.ink at texture resolution scaled to the document. (b) 'Volume zones': per volume, colour zone 2 (hidden completion) blue, zone 3 (buried overlap) orange, zone 4 purple, using the crop's x/y/scale to place them in document px; zone 1 is not painted. (c) 'Missing silhouette': AnatomyDebug.missing pixels in magenta (labels grid; same maskScale as labels, see how the existing anatomy overlay maps labels to document px). Overlays need debug data: request debug from the worker when any anatomy overlay is enabled (follow how the existing overlays request debug).",
+    "3D: a viewport toggle 'Original texture' that swaps the textured material's map to AnatomyDebug.originalTexture (when present) so construction ink before/after can be compared; off = the cleaned result texture. The untextured view already exists (display mode 'solid'), as do 'parts', 'volumes', 'joints', 'exploded'; keep them working.",
+    "Stats: in the results panel's Reconstruction section (src/lab/infoPanels.ts), show for anatomical results: active method, actual triangle count, anatomical part count, anatomy status (built / fallback and the fallback reason from the ANATOMY_FALLBACK message), and reconstruction time (result.diagnostics.totalMs, which is now the whole reconstruct time). Add a small 'Part depths' list from AnatomyDebug.volumes halfDepthM in mm when debug data is present (that is the ear-thickness readout).",
+    "data-testid hooks for tests: anatomy-slider-<key>, anatomy-value-<key>, anatomy-reset, overlay toggles following the existing naming pattern, original-texture toggle.",
+    "Extend tests/e2e/anatomy.spec.ts: (1) the Anatomy panel shows six sliders with default values 100/25/0/65/85/15 %; (2) on the outlined dog gallery item, setting Ear thickness to 100 % changes the rebuilt geometry (compare a summary value such as triangles or part dimensions through window.__lab, or exported vertex data) and Reset restores 65 %; (3) setting Construction ink removal to 0 changes the result texture data versus 100 % while triangle count stays equal; (4) enabling the ink-class overlay does not throw and the result has debug ink data. Keep the existing tests passing.",
+    "Record the panel and debug views briefly in DESIGN_DECISIONS.md under the existing 2026-12-20 'Anatomy controls' entry if Claude has written one; otherwise append a short '2026-12-20 - Lab: anatomy controls panel and debug views' entry (what, why, rejected alternatives such as converting on every slider input). Do not edit CURRENT_STATE.md (Claude does)."
   ],
   "constraints": [
-    "Do not modify src/engine/types.ts or src/engine/anatomy/layout.ts (frozen). Adding analyzeAnatomyDetailed in analyze.ts is fine.",
-    "Do not touch src/engine/reconstruct/, src/engine/methods/, src/lab/, src/adapters/.",
-    "Do not edit tests/fixtures/quickdraw-animals*.json or tools/anatomy-probe.ts except to print the new reason field.",
-    "No new dependencies, no ML. src/engine/** imports no DOM/three/rapier.",
-    "Validation in your sandbox: npm run typecheck and npm run anatomy:probe. vitest cannot start there (esbuild); Claude runs npm run test:engine afterwards, so make sure the unit tests you write match what the probe shows.",
-    "Edit source with structured edit tools; if a shell edit fails once on quoting/escaping, stop using shell edits for that change."
+    "Do not modify anything under src/engine/ (frozen and tested); read it only.",
+    "Lab must stay usable at 1366x768: the new section scrolls with the sidebar; no layout overflow.",
+    "No new dependencies. Follow the existing code style of src/lab (plain DOM, small functions, CSS in src/lab/styles.css).",
+    "Do not run the browser/e2e suites yourself (they take a machine-wide test lock; Claude runs them). Write the e2e additions so they follow tests/e2e/lab.ts helpers.",
+    "Edit source with structured edit tools; if a shell edit fails once on quoting or escaping, stop using shell edits for that change."
   ],
   "startingPoints": [
-    "src/engine/anatomy/analyze.ts",
-    "src/engine/anatomy/constrictions.ts",
-    "src/engine/anatomy/regions.ts",
-    "src/engine/anatomy/template-quadruped.ts",
-    "tests/unit/anatomy.test.ts",
-    "tools/anatomy-probe.ts",
-    "tests/fixtures/quickdraw-animals-labels.json"
+    "src/lab/settingsPanel.ts",
+    "src/lab/state.ts",
+    "src/lab/editor.ts",
+    "src/lab/viewport.ts",
+    "src/lab/infoPanels.ts",
+    "src/main.ts",
+    "src/lab/styles.css",
+    "tests/e2e/anatomy.spec.ts",
+    "tests/e2e/lab.ts",
+    "src/engine/types.ts",
+    "src/engine/settings.ts"
   ],
-  "validation": ["npm run typecheck", "npm run anatomy:probe"],
-  "category": "algorithm",
-  "complexity": "hard",
-  "complexityReason": "Making segmentation hold up on real messy children's outlines (continuous silhouettes, open bottoms, single-line legs, face-only drawings) needs new heuristics found by experiment against labelled data, while keeping synthetic cases and speed.",
+  "validation": ["npm run typecheck", "npm run build"],
+  "behavioralAcceptance": [
+    { "owner": "controller", "check": "npm run e2e -- tests/e2e/anatomy.spec.ts on hardware GPU, then a visual pass of the panel, overlays and original-texture toggle at 1366x768" }
+  ],
+  "category": "ui",
+  "complexity": "medium",
   "bounded": true,
-  "exploration": "none",
+  "exploration": "local",
   "risk": "medium",
   "expectedCost": "medium",
-  "designAmbiguity": "some",
-  "composition": "atomic",
-  "compositionReason": "One tightly coupled tuning loop over the same four analysis files and their test.",
-  "executionStyle": "deep-reasoning"
+  "designAmbiguity": "some"
 }

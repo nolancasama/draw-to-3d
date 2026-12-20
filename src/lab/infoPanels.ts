@@ -45,6 +45,11 @@ export function renderResults(host: HTMLElement, state: LabState): void {
       ['Hollow', rc.capabilities.hollow ? `yes, holds ${((rc.capabilities.capacityM3 ?? 0) * 1e6).toFixed(0)} ml` : 'no'],
       ['Animation', rc.animationReadiness === 'rig' ? 'rig (parts with joints)' : rc.animationReadiness === 'spine' ? 'spine (segment chain)' : 'static (no skeleton)'],
       ...(rc.anatomy ? [['Anatomy', anatomySummary(r)] as [string, string]] : []),
+      ['Triangles', `<span data-testid="recon-triangles">${d.stats.triangles.toLocaleString()}</span> (limit ${state.settings.limits.maxTriangles.toLocaleString()})`],
+      ['Time', `<span data-testid="recon-ms">${d.totalMs.toFixed(0)}</span> ms`],
+      ...(r.anatomy ? [['Body parts', `<span data-testid="recon-parts">${r.anatomy.parts.length}</span>`] as [string, string]] : []),
+      ...(r.anatomy && d.stages?.anatomy?.volumes?.length ? [['Part thickness', `<span data-testid="part-depths">${d.stages.anatomy.volumes
+        .map((v) => `${esc(v.partId)} ${v.halfDepthM !== undefined ? (2 * v.halfDepthM * 1000).toFixed(0) + ' mm' : '?'}`).join(', ')}</span>`] as [string, string]] : []),
       ['Collision', esc(summarizeCollision(r))],
     ];
     parts.push(`<div class="section" data-testid="reconstruction"><div class="section-head"><h4>Reconstruction</h4></div><table class="kv">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`);
@@ -82,6 +87,7 @@ export interface DebugHooks {
   galleryIds: { id: string; name: string }[];
   setNormals: (on: boolean) => void;
   setBounds: (on: boolean) => void;
+  setOriginalTexture: (on: boolean) => void;
 }
 
 /** Static controls are built once; dynamic readouts refresh via updateDebug. */
@@ -112,11 +118,15 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
       <label class="check"><input type="checkbox" data-ov="simplified" data-testid="ov-simplified"> Simplified contours (blue = holes)</label><br>
       <label class="check"><input type="checkbox" data-ov="triangulation"> Cap triangulation</label><br>
       <label class="check"><input type="checkbox" data-ov="anatomy" data-testid="ov-anatomy"> Body parts (colour per part, white boxes = surface marks)</label>
-      <label class="check"><input type="checkbox" data-ov="volumes" data-testid="ov-volumes"> Hidden contours &amp; joints (dashed = inferred, yellow = blend region)</label>
+      <label class="check"><input type="checkbox" data-ov="volumes" data-testid="ov-volumes"> Hidden contours &amp; joints (dashed = inferred, yellow = blend region)</label><br>
+      <label class="check"><input type="checkbox" data-ov="inkClasses" data-testid="ov-inkClasses"> Ink: <span style="color:#d01010">removed lines</span>, <span style="color:#00a040">kept marks</span>, <span style="color:#b89600">unsure</span></label><br>
+      <label class="check"><input type="checkbox" data-ov="zones" data-testid="ov-zones"> Volume zones: <span style="color:#286eff">hidden completion</span>, <span style="color:#e07a00">buried overlap</span></label><br>
+      <label class="check"><input type="checkbox" data-ov="missing" data-testid="ov-missing"> Missing silhouette (magenta)</label>
     </div>
     <div class="section"><div class="section-head"><h4>Show in 3D</h4></div>
       <label class="check"><input type="checkbox" data-v3="normals"> Vertex normals</label><br>
-      <label class="check"><input type="checkbox" data-v3="bounds"> Bounding box</label>
+      <label class="check"><input type="checkbox" data-v3="bounds"> Bounding box</label><br>
+      <label class="check"><input type="checkbox" data-v3="original" data-testid="v3-original"> Original texture (before ink removal)</label>
     </div>
     <div class="section"><div class="section-head"><h4>Stage timings</h4></div><div id="dbg-timings" data-testid="timings"></div></div>
     <div class="section"><div class="section-head"><h4>Statistics</h4></div><div id="dbg-stats" data-testid="debug-stats"></div></div>
@@ -128,7 +138,7 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
     cb.addEventListener('change', () => { (state.overlays as unknown as Record<string, boolean>)[cb.dataset.ov!] = cb.checked; state.emit('overlays'); });
   });
   host.querySelectorAll<HTMLInputElement>('[data-v3]').forEach((cb) => {
-    cb.addEventListener('change', () => (cb.dataset.v3 === 'normals' ? hooks.setNormals(cb.checked) : hooks.setBounds(cb.checked)));
+    cb.addEventListener('change', () => (cb.dataset.v3 === 'normals' ? hooks.setNormals(cb.checked) : cb.dataset.v3 === 'original' ? hooks.setOriginalTexture(cb.checked) : hooks.setBounds(cb.checked)));
   });
 }
 

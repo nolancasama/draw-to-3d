@@ -79,3 +79,53 @@ test('a dog drawn as one blob falls back to one rounded body and says why', asyn
   await expect(page.getByTestId('anatomy-status')).toHaveText(/not used/);
   await expectNoErrors(errors);
 });
+
+test('the Anatomy panel drives the rebuild: ear thickness, ink removal, reset, debug overlays', async ({ page }) => {
+  const errors = await openLab(page);
+  await lab.loadGallery(page, 'anatomy-lined-cat');
+  await lab.settle(page);
+  const defaults = { inkRemoval: '100 %', partOverlap: '25 %', jointBlend: '0 %', earInflation: '65 %', hiddenCompletion: '85 %', normalSmoothing: '15 %' };
+  for (const [k, v] of Object.entries(defaults)) await expect(page.getByTestId(`value-anatomy-${k}`)).toHaveText(v);
+  const probe = () => page.evaluate(() => {
+    const r = (window as any).__lab.state.result;
+    const ear = r.parts.find((p: any) => p.anatomyId === 'ear-near');
+    let z0 = Infinity, z1 = -Infinity;
+    for (let i = 2; i < ear.positions.length; i += 3) { z0 = Math.min(z0, ear.positions[i]); z1 = Math.max(z1, ear.positions[i]); }
+    let sum = 0;
+    for (let i = 0; i < r.texture.data.length; i += 97) sum += r.texture.data[i];
+    return { earDepth: z1 - z0, triangles: r.diagnostics.stats.triangles, texture: sum, anatomy: r.reconstruction.anatomy };
+  });
+  const base = await probe();
+  expect(base.anatomy).toBe('built');
+  await page.getByTestId('setting-anatomy-earInflation').fill('0');
+  await lab.settle(page);
+  const thin = await probe();
+  await page.getByTestId('setting-anatomy-earInflation').fill('100');
+  await expect(page.getByTestId('value-anatomy-earInflation')).toHaveText('100 %');
+  await lab.settle(page);
+  const thick = await probe();
+  expect(thick.earDepth).toBeGreaterThan(thin.earDepth * 1.8);
+  expect(thick.earDepth).toBeGreaterThanOrEqual(base.earDepth);
+  await page.getByTestId('setting-anatomy-inkRemoval').fill('0');
+  await lab.settle(page);
+  const inked = await probe();
+  expect(inked.texture).not.toBe(thick.texture);
+  expect(inked.triangles).toBe(thick.triangles);
+  await page.locator('[data-section=anatomy] .section-head button').click();
+  await expect(page.getByTestId('value-anatomy-earInflation')).toHaveText('65 %');
+  await expect(page.getByTestId('value-anatomy-inkRemoval')).toHaveText('100 %');
+  await lab.settle(page);
+  expect((await probe()).earDepth).toBeCloseTo(base.earDepth, 6);
+  const ink = await page.evaluate(() => {
+    const l = (window as any).__lab;
+    Object.assign(l.state.overlays, { inkClasses: true, zones: true, missing: true }); l.state.emit('overlays');
+    const d = l.state.result.diagnostics.stages.anatomy;
+    return { ink: d.ink?.data.length ?? 0, original: !!d.originalTexture };
+  });
+  expect(ink.ink).toBeGreaterThan(0);
+  expect(ink.original).toBe(true);
+  await page.evaluate(() => (window as any).__lab.viewport.setOriginalTexture(true));
+  await page.waitForTimeout(100);
+  await page.evaluate(() => (window as any).__lab.viewport.setOriginalTexture(false));
+  await expectNoErrors(errors);
+});

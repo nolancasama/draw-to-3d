@@ -803,3 +803,84 @@ see CURRENT_STATE. Over the budget, builds coarsen instead of failing:
 **Speed.** On `anatomy:build-probe` (NolanPC, desktop), the median for built
 animals is about 370 ms, against about 345 ms before. The 260 ms budget above
 was already exceeded before this change.
+
+## 2026-12-20 — Anatomy controls, ink classes, crease fillet, stage cache
+
+**Six anatomy controls (contract v6, `ConversionSettings.anatomy`, each 0..1).**
+They are lab experiments with calibrated defaults, not fixed product values.
+None changes the 2D analysis or the triangle budget. Each maps to a real
+mechanism (`volumeParameters` in `anatomy/volumes.ts`):
+
+| Control | Default | Mechanism |
+|---|---|---|
+| inkRemoval | 1 | Texture only: blend from the drawing to the cleaned texture. |
+| partOverlap | 0.25 | Buried-extension reach, 0.8 + 2.8 × v inscribed radii (1.5 at the default, as before). Depth tuck of legs, ears and a front-view head, × (1.25 − v). Ear sink, min(1, 2v) × ear depth. |
+| jointBlend | 0 | Geometric fillet only. Radius (0.5 + 2v) × the skin blend radius, active when v > 0. |
+| earInflation | 0.65 | Ear root depth × (0.16 + 1.292 v), so 1× at the default. Still tapered, capped at 0.9 × the local radius. |
+| hiddenCompletion | 0.85 | Hermite cap tangents × v/0.85; added-area cap 0.1 + 0.3 v (0.355 at the default, as before); none at 0. |
+| normalSmoothing | 0.15 | Normals only: near the parent's surface, a child's normals lean towards the parent's smooth normals. |
+
+- `partOverlap` 1 at 4.2 radii pushed 9 parts past 11,000 triangles, so the
+  range was compressed to 3.6.
+- *Rejected:* changing the triangle budget per control. The budget is the
+  user's setting.
+
+**Joint blending: the old "plaster collar" explained, and replaced by a crease fillet.**
+- The old fillet (CONTACT_FLARE 0.5, then 0.12) widened the child's mask into
+  the parent and added constant bulk there. Where the parent is thinner than
+  that rim, as at a front-view head over the torso top or at leg tops along
+  the torso edge, the widened rim showed as a shelf or fins.
+- At ≤ 11,000 triangles these artifacts "disappeared" in commit 78c5087
+  because 7 of 8 anatomy fixtures failed its hard triangle limit and fell back
+  to one body: there were no limbs at all. This was verified by building
+  78c5087 at 80k, 20k, 11k and 8k. Tessellation density was not the cause.
+- Now there is no mask widening at all. The fillet blurs the union of the
+  child's surface and the parent's local surface (radius 0.5 × fillet), then
+  moves the child towards it. It rises into concave creases, and slopes down
+  where the child stands proud next to the contact. It fades out within two
+  fillet radii of the animal's silhouette and closes at the rim inside the
+  parent.
+- Ears keep no fillet: they are separate pointed volumes.
+- Default 0 = pressed volumes with a crease.
+- Limitation: a front-view head standing in front of a thin torso top meets
+  it at an occluding edge, not a crease. Blending changes that join only
+  slightly.
+- *Rejected:*
+  - a one-sided smooth-max bump, which left a lip on the child side;
+  - keeping the mask widening, which produced the fins.
+
+**Ink classes.** `eraseBoundaryInk` and `eraseOutlineInk` record what they did per texture pixel (`AnatomyDebug.ink`):
+- 1 = construction line, removed;
+- 2 = outline, removed, including any mark pixel the outline band recolours;
+- 3 = kept detail;
+- 4 = ink-coloured near a join, kept (ambiguous).
+
+The cleanup remains colour- and seam-driven: segmentation already uses the
+drawn lines (paper holes, dark lines), and its seams seed the removal.
+- *Rejected:* a second, separate ink-tracing pass through segmentation. It
+  would duplicate the seam logic without new information.
+
+**Stage cache (planner).** reconstruct() keeps the last request's
+slider-independent stages, keyed on the request minus `settings.anatomy` (a
+JSON key with typed arrays hashed):
+- the single-body build;
+- segmentation;
+- the original and cleaned textures;
+- the last volume build, keyed by the four geometry controls.
+
+Ink and shading changes therefore skip the volumes: about 20 ms instead of
+about 350 ms on NolanPC. UVs are always chosen on the fully cleaned texture,
+so ink removal never moves geometry or UVs. Results are deep copies (the
+worker transfers their buffers).
+- Cost: a cold build is about 6% slower (6 animals: 2,230 ms against
+  2,094 ms, desktop).
+
+**Lab.**
+- An Anatomy section in Settings: six 0–100 % sliders with live values,
+  one-line tooltips and Reset. It uses the existing 250 ms debounced convert.
+- Debug overlays: ink classes (red removed, lighter red outline, green kept,
+  yellow ambiguous), volume zones (blue hidden completion, orange buried
+  overlap) and missing silhouette (magenta).
+- An "Original texture" 3D toggle.
+- Triangles, time, body-part count and per-part thickness in Results.
+- *Rejected:* converting on every slider input event.

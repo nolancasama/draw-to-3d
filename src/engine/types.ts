@@ -30,8 +30,10 @@
  * 5 (2026-12-20): anatomical animals are independent closed volumes, one mesh per part, joined by
  *   local flare collars (DESIGN_DECISIONS 2026-12-20). Additive: AnatomyDebug.volumes/joints,
  *   AnatomyPart.blendRadius; every part mesh carries a skin (own bone, parent in its collar).
+ * 6 (2026-12-20): anatomy controls (ConversionSettings.anatomy, optional) and their debug data
+ *   (AnatomyDebug.ink, originalTexture, volumes[].zones/halfDepthM, missing). Additive.
  */
-export const ENGINE_FORMAT_VERSION = 5;
+export const ENGINE_FORMAT_VERSION = 6;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -230,6 +232,27 @@ export interface ConversionSettings {
   method: MethodSettings;
   material: MaterialSettings;
   limits: LimitSettings;
+  /** v6: anatomical reconstruction controls. Absent = DEFAULT_ANATOMY_CONTROLS. */
+  anatomy?: AnatomyControls;
+}
+
+/**
+ * v6: anatomical reconstruction controls, each 0..1. None changes the 2D analysis, and none changes
+ * the triangle budget. inkRemoval changes only the texture; normalSmoothing only the normals.
+ */
+export interface AnatomyControls {
+  /** Construction (and outline) ink removed from the texture: 0 = kept, 1 = fully replaced. Never marks. */
+  inkRemoval: number;
+  /** How deeply limbs, ears and the tail sink into their parent volume. */
+  partOverlap: number;
+  /** Geometric fillet at contacts (not skin weights): 0 = pressed volumes with a crease, 1 = smooth. */
+  jointBlend: number;
+  /** Ear depth: 0 = thin, 1 = thick, always tapered towards the tip. */
+  earInflation: number;
+  /** How much of a head, torso or neck is completed behind its neighbour: 0 = drawn region only. */
+  hiddenCompletion: number;
+  /** Shading continuity across contacts (normals only, geometry unchanged). */
+  normalSmoothing: number;
 }
 
 // ─── Conversion request / result ────────────────────────────────────────────
@@ -394,9 +417,32 @@ export interface AnatomyDebug {
    * buried into its parent (legs, tail, ears, muzzle); drawn = unchanged region.
    * `inferred` has one flag per ring point: 1 where that point lies on an inferred (hidden) contour.
    */
-  volumes?: { partId: string; mode: 'completed' | 'extended' | 'drawn'; ring: Float32Array; inferred: Uint8Array }[];
+  volumes?: {
+    partId: string; mode: 'completed' | 'extended' | 'drawn'; ring: Float32Array; inferred: Uint8Array;
+    /**
+     * v6: where the volume's outline came from, on an analysis-pixel crop (document px = (x + crop.x) * scale):
+     * 0 outside, 1 drawn region, 2 hidden contour completion, 3 buried overlap into a neighbour,
+     * 4 geometric joint fillet (jointBlend).
+     */
+    zones?: { x: number; y: number; width: number; height: number; scale: number; data: Uint8Array };
+    /** v6: largest half-depth of this volume, metres (ear thickness and the like). */
+    halfDepthM?: number;
+  }[];
   /** v5, filled by the 3D build: each joint's pivot and the radius of its local blend, document px. */
   joints?: { partId: string; parentId: string; pivot: [number, number]; blendRadiusPx: number }[];
+  /**
+   * v6: ink classes per texture pixel (texture grid): 0 none, 1 construction line between parts
+   * (removed), 2 outer outline (removed), 3 intentional detail (eyes, whiskers, stripes: kept),
+   * 4 ambiguous (ink-coloured near a join, kept).
+   */
+  ink?: { width: number; height: number; data: Uint8Array };
+  /** v6: the texture before any ink was removed. */
+  originalTexture?: RasterImage;
+  /**
+   * v6: analysis pixels of the animal silhouette (labels grid) that no part's volume covers:
+   * 1 = missing. Absorbed regions and lost slivers show up here.
+   */
+  missing?: { width: number; height: number; data: Uint8Array };
 }
 
 // ─── Anatomical reconstruction ──────────────────────────────────────────────

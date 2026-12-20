@@ -497,6 +497,7 @@ buildDebug($('#debug-body'), state, {
   runGallery: () => { void runGallery(); },
   setNormals: (on) => viewport.setNormals(on),
   setBounds: (on) => viewport.setBounds(on),
+  setOriginalTexture: (on) => viewport.setOriginalTexture(on),
 });
 renderResults($('#results-body'), state);
 editor.reset();

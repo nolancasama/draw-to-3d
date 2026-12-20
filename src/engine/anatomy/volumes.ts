@@ -2,18 +2,37 @@
 // inferred pixels are admitted only inside the already drawn animal silhouette.
 import { traceRings } from '../pipeline/contours';
 import { labelComponents, squaredDistance } from '../pipeline/mask';
-import type { RasterImage } from '../types';
+import type { AnatomyControls, RasterImage } from '../types';
+import { DEFAULT_ANATOMY_CONTROLS } from '../settings';
 import type { AnatomyLayout, LayoutPart } from './layout';
 import { ROLE_DEPTH } from './thickness';
 
 /**
- * Geometric contact flare as a share of the blend radius. Parts meet as two independently rounded
- * volumes pressed together: their intersection leaves a natural crease. A large fillet melted the
- * head into the torso, so only a slight thickening remains; the skin collar (articulation) is unchanged.
+ * Geometric contact fillet: blur radius of the union surface as a share of the fillet radius. At
+ * jointBlend 0 parts meet as two independently rounded volumes pressed together, leaving a natural
+ * crease. The skin collar (articulation) never depends on it.
  */
-export const CONTACT_FLARE = 0.12;
-/** Ear root half-depth as a share of the half root width; tip keeps EAR_TIP of it. */
+export const CONTACT_FLARE = 0.5;
+/** Ear root half-depth as a share of the half root width at earInflation 0.65; tip keeps EAR_TIP of it. */
 export const EAR_ROOT_DEPTH = 0.5, EAR_TIP = 0.3, EAR_MAX_LENGTH_SHARE = 0.35, EAR_MAX_INSCRIBED_SHARE = 0.75;
+
+/** The controls' physical parameters. Calibrated so the defaults reproduce the hand-tuned constants. */
+export function volumeParameters(c: AnatomyControls) {
+  return {
+    /** Buried extension reach into the parent, × inscribed radius (0.8 at 0, 1.5 at the 0.25 default, 3.6 at 1). */
+    overlapReach: 0.8 + 2.8 * c.partOverlap,
+    /** Rigid depth placement: share of the default limb/ear tuck (1 at overlap 0.25). */
+    overlapDepth: 1.25 - c.partOverlap,
+    /** Geometric fillet radius × skin blend radius (0.5 to 2.5), and its blur share (0 = no geometric blending). */
+    blendRadius: 0.5 + 2 * c.jointBlend,
+    flare: c.jointBlend > 0 ? CONTACT_FLARE : 0,
+    /** Ear depth factor (1 at earInflation 0.65; 0.16 at 0; 1.45 at 1). */
+    ear: 0.16 + 1.292 * c.earInflation,
+    /** Hidden cap tangent scale and added-area cap (1 and 0.355 at 0.85; none at 0). */
+    capTangent: c.hiddenCompletion / 0.85,
+    capArea: c.hiddenCompletion > 0.02 ? 0.1 + 0.3 * c.hiddenCompletion : 0,
+  };
+}
 
 export interface PartVolume {
   rings: Float64Array[];
@@ -28,6 +47,15 @@ export interface PartVolume {
   blendRadius: number;
   /** Maximum local half-depth, metres. */
   halfDepth: number;
+  /** Outline origin per crop pixel: 1 drawn, 2 hidden completion, 3 buried overlap, 4 geometric fillet. */
+  zones: Uint8Array;
+  /** Geometric fillet radius, analysis px (0 = none). */
+  filletRadius: number;
+  /**
+   * Set by the builder before each mesh build (a mirrored far leg shares its volume): the parent's local
+   * half-depth (metres) and the parent's depth centre minus this part's. Used only by the fillet.
+   */
+  contact: { parentHalfAt: ((x: number, y: number) => number) | null; dz: number };
   heightAt: (x: number, y: number, distance: number) => number;
   localHalfDepthAt: (x: number, y: number) => number;
   /** Parent skin influence; exactly zero outside the local joint collar. */
@@ -128,7 +156,7 @@ function cutDistance2(x: number, y: number, cut: Float64Array): number {
 }
 
 /** Hermite cap between cut endpoints, following the two exposed-outline tangents. */
-function hiddenCap(ring: Float64Array, cut: Float64Array, scale: number, cx: number, cy: number): number[] {
+function hiddenCap(ring: Float64Array, cut: Float64Array, scale: number, cx: number, cy: number, tangentScale = 1): number[] {
   if (cut.length < 4 || ring.length < 8) return [];
   const n = ring.length / 2;
   const nearest = (x: number, y: number) => {
@@ -173,7 +201,7 @@ function hiddenCap(ring: Float64Array, cut: Float64Array, scale: number, cx: num
   // |m| = chord · 2·tan(θ/4) / sin(θ/2) (1× chord for a flat cap, 2× for a half circle).
   void cx; void cy;
   const turn = Math.min(Math.PI * 1.5, Math.max(0.05, Math.acos(Math.max(-1, Math.min(1, tx0 * tx1 + ty0 * ty1)))));
-  const magnitude = chord * Math.min(2.4, 2 * Math.tan(turn / 4) / Math.max(0.2, Math.sin(turn / 2)));
+  const magnitude = tangentScale * chord * Math.min(2.4, 2 * Math.tan(turn / 4) / Math.max(0.2, Math.sin(turn / 2)));
   const curve: number[] = [];
   const steps = Math.max(8, Math.ceil(chord / scale));
   for (let i = 0; i <= steps; i++) {
@@ -235,7 +263,9 @@ function ringsOf(mask: Uint8Array, crop: Crop, scale: number): Float64Array[] {
   return rings;
 }
 
-export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersPerPixel: number): PartVolume | string {
+export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersPerPixel: number,
+  controls: AnatomyControls = DEFAULT_ANATOMY_CONTROLS): PartVolume | string {
+  const P = volumeParameters(controls);
   const labels = layout.debug.labels, scale = layout.boundaryInk.scale;
   const selfLabels = new Set<number>(), parentLabels = new Set<number>();
   layout.debug.regions.forEach((r, i) => { if (r.partId === part.id) selfLabels.add(i + 1); if (r.partId === part.parent) parentLabels.add(i + 1); });
@@ -270,7 +300,8 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   let cutReach = 0;
   for (const cut of cuts) if (cut.points.length >= 4) cutReach = Math.max(cutReach,
     Math.hypot(cut.points[0] - cut.points[cut.points.length - 2], cut.points[1] - cut.points[cut.points.length - 1]) / scale);
-  const crop = cropped(Math.ceil(Math.max(1.5 * inscribedRadius + blendRadius + 3, cutReach * 0.8 + 3)));
+  const fillet = P.flare > 0 && part.parent ? blendRadius * P.blendRadius : 0;
+  const crop = cropped(Math.ceil(Math.max(P.overlapReach * inscribedRadius + Math.max(blendRadius, fillet) + 3, cutReach * 0.8 * Math.max(1, P.capTangent) + 3)));
   const W = crop.width, H = crop.height, N = W * H, drawn = ownMask(crop), mask = drawn.slice();
   const allowed = new Uint8Array(N), parent = new Uint8Array(N), neighbour = new Uint8Array(N);
   const localLabels = new Uint16Array(N);
@@ -286,21 +317,21 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   cx /= Math.max(1, area); cy /= Math.max(1, area);
   let mode: PartVolume['mode'] = 'drawn';
   const completion = part.role === 'head' || part.role === 'torso' || part.role === 'neck';
-  if (completion && cuts.length) {
+  if (completion && cuts.length && P.capArea > 0) {
     // A cap belongs to this cut's neighbour, rather than any other part touching this volume.
     const cutAllowed = new Uint8Array(N);
     for (const cut of cuts) {
       for (let i = 0; i < N; i++) cutAllowed[i] = layout.debug.regions[localLabels[i] - 1]?.partId === cut.neighbour ? 1 : 0;
-      fillBand(hiddenCap(part.rings[0], cut.points, scale, cx, cy), crop, scale, cutAllowed, mask);
+      fillBand(hiddenCap(part.rings[0], cut.points, scale, cx, cy, P.capTangent), crop, scale, cutAllowed, mask);
     }
     let added = 0;
     for (let i = 0; i < N; i++) if (mask[i] && !drawn[i]) added++;
-    if (added <= 0.35 * area && added > 0) mode = 'completed';
-    else if (added > 0.35 * area) mask.set(drawn);
+    if (added <= P.capArea * area && added > 0) mode = 'completed';
+    else if (added > P.capArea * area) mask.set(drawn);
   }
   const extend = (): 'extended' | 'drawn' => {
     mask.set(drawn);
-    const fromOwn = squaredDistance(drawn, W, H), reach2 = (1.5 * inscribedRadius) ** 2;
+    const fromOwn = squaredDistance(drawn, W, H), reach2 = (P.overlapReach * inscribedRadius) ** 2;
     // An ear's root wedges into the thick middle of the head: near the head's outline the head is thin
     // and a buried root running along it would poke out of its side.
     const silhouette = part.role === 'ear' ? distance(allowed, W, H) : null;
@@ -312,21 +343,13 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   // Plain buried overlap is also the fallback when a cut cannot be completed reliably.
   if (mode !== 'completed' && (part.parent || (completion && cuts.length))) mode = extend();
   const parentD2 = part.parent ? squaredDistance(parent, W, H) : null;
-  // Flare only in the joint collar, and always behind the existing silhouette.
-  const flare = () => {
-    if (!part.parent || !parentD2) return;
-    const baseD2 = squaredDistance(mask, W, H), b2 = blendRadius * blendRadius;
-    // Widen only well inside the animal: near the outer outline the parent is thin, and a collar
-    // rim there floats in front of it (a ragged ruff where a forward head meets the torso).
-    const silhouette = distance(allowed, W, H);
-    for (let i = 0; i < N; i++) if (!mask[i] && allowed[i] && parentD2[i] <= b2 && silhouette[i] >= blendRadius) {
-      const falloff = 1 - Math.sqrt(parentD2[i]) / blendRadius;
-      if (baseD2[i] <= (blendRadius * falloff) ** 2) mask[i] = 1;
-    }
-  };
-  // The collar is a joint fillet, not a guessed contour: it is outside the 35% completion budget.
-  // Ears are thin, pointed volumes: a widened collar would turn their root into a cone of head.
-  if (CONTACT_FLARE > 0 && part.role !== 'ear') flare();
+  const zones = new Uint8Array(N);
+  for (let i = 0; i < N; i++) zones[i] = drawn[i] ? 1 : mask[i] ? (mode === 'completed' ? 2 : 3) : 0;
+  // The geometric fillet (jointBlend) never widens the outline: a widened mask reached where the parent
+  // is too thin to hide its rim and showed as a shelf or fins (the old "plaster collar"). It only raises
+  // this surface inside its own outline (see height()), and fades out towards the animal's silhouette,
+  // where there is no crease to fill.
+  const silhouetteDist = fillet ? distance(allowed, W, H) : null;
   const rings = ringsOf(mask, crop, scale);
   if (!rings.length) return `The ${part.id} volume has no closed outline.`;
   const dist = distance(mask, W, H), ownDist = distance(drawn, W, H);
@@ -368,7 +391,7 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
       const along = ((x + crop.x + 0.5) * scale - part.pivot[0]) * part.axis[0] + ((y + crop.y + 0.5) * scale - part.pivot[1]) * part.axis[1];
       earLength = Math.max(earLength, along / scale);
     }
-    earRoot = Math.min(EAR_ROOT_DEPTH * rootHalf, EAR_MAX_INSCRIBED_SHARE * inscribedRadius, EAR_MAX_LENGTH_SHARE * earLength);
+    earRoot = P.ear * Math.min(EAR_ROOT_DEPTH * rootHalf, EAR_MAX_INSCRIBED_SHARE * inscribedRadius, EAR_MAX_LENGTH_SHARE * earLength);
   }
   /** Rounded cross-section height (analysis px) at distance d from the edge, local radius r. */
   const profile = (xDoc: number, yDoc: number, d: number, r: number): number => {
@@ -393,15 +416,46 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     const t = Math.max(0, Math.min(1, 1 - d / blendRadius));
     return t * t * (3 - 2 * t);
   };
+  const contact: PartVolume['contact'] = { parentHalfAt: null, dz: 0 };
+  // Blurred union of this part's surface and its parent's (metres), per crop pixel; rebuilt per contact.
+  let union: Float32Array | null = null, unionFor: PartVolume['contact']['parentHalfAt'] = null, unionDz = 0;
+  const unionField = (): Float32Array => {
+    if (union && unionFor === contact.parentHalfAt && unionDz === contact.dz) return union;
+    const u = new Float32Array(N), all = new Uint8Array(N).fill(1), zero = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const px = (i % W + crop.x + 0.5) * scale, py = (Math.floor(i / W) + crop.y + 0.5) * scale;
+      const r = Math.max(radius[i], 0.5), own = mask[i] ? profile(px, py, Math.min(r, dist[i]), r) * scale * metersPerPixel : 0;
+      const parentHalf = contact.parentHalfAt!(px, py);
+      u[i] = Math.max(own, parentHalf > 0 ? parentHalf - Math.abs(contact.dz) : 0);
+    }
+    smoothWithin(u, all, zero, W, H, Math.max(1, Math.round(P.flare * fillet)));
+    unionFor = contact.parentHalfAt; unionDz = contact.dz;
+    return (union = u);
+  };
+  const filletDistance = fillet && parentD2 ? Float32Array.from(parentD2, Math.sqrt) : null;
+  const filletWeightAt = (ax: number, ay: number): number => {
+    if (!filletDistance) return 0;
+    const t = Math.max(0, Math.min(1, 1 - sample(filletDistance, W, H, ax, ay) / fillet));
+    return t * t * (3 - 2 * t);
+  };
   const height = (x: number, y: number, dDoc: number): number => {
     const [ax, ay] = coords(x, y);
     let d = dDoc / scale;
     if (openDist && parentDistance && sample(parentDistance, W, H, ax, ay) <= blendRadius) d = Math.max(d, sample(openDist, W, H, ax, ay));
     const r = Math.max(sample(radius, W, H, ax, ay), 0.5);
     d = Math.min(r, d);
-    const base = profile(x, y, d, r);
-    const flare = blendRadius * CONTACT_FLARE * collarWeightAt(x, y) * Math.min(1, Math.max(0, dDoc / scale));
-    return (base + flare) * scale * metersPerPixel;
+    const h = profile(x, y, d, r) * scale * metersPerPixel;
+    if (!contact.parentHalfAt || !fillet) return h;
+    // Fillet: the blurred union of this surface and the parent's fills only the concave crease where
+    // they meet (blurring lowers every convex dome, so nothing else rises). Where it lies above this
+    // surface, this surface rises to it; over the parent away from the crease it stays hidden inside.
+    const edge = Math.min(1, sample(silhouetteDist!, W, H, ax, ay) / Math.max(1, 2 * fillet));
+    const w = filletWeightAt(ax, ay) * Math.min(1, Math.max(0, dDoc / scale)) * edge * edge * (3 - 2 * edge);
+    if (w <= 0) return h;
+    // Towards the blurred union both ways: up into the crease, and down where this part stands proud of
+    // its parent next to the contact, so at full blend the surface runs smoothly onto the parent's.
+    const u = sample(unionField(), W, H, ax, ay);
+    return Math.max(0, h + w * (u - h));
   };
   const inferred = new Uint8Array(rings[0].length / 2);
   // The traced outline runs half a pixel outside the drawn pixels in places. Treat that rim as drawn:
@@ -425,10 +479,8 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   for (let i = 0; i < N; i++) if (mask[i]) {
     const r = Math.max(radius[i], 0.5), parentD = parentDistance?.[i] ?? Infinity;
     const d = Math.min(r, openDist && parentD <= blendRadius ? Math.max(dist[i], openDist[i]) : dist[i]);
-    const t = blendRadius ? Math.max(0, 1 - parentD / blendRadius) : 0;
-    const flare = blendRadius * CONTACT_FLARE * t * t * (3 - 2 * t) * Math.min(1, dist[i]);
     const px = (i % W + crop.x + 0.5) * scale, py = (Math.floor(i / W) + crop.y + 0.5) * scale;
-    halfDepth = Math.max(halfDepth, (profile(px, py, d, r) + flare) * scale * metersPerPixel);
+    halfDepth = Math.max(halfDepth, profile(px, py, d, r) * scale * metersPerPixel);
   }
   const representativeUV = (texture: RasterImage): [number, number] | null => {
     const bins = new Map<number, { count: number; x: number; y: number; depth: number }>();
@@ -480,7 +532,7 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     return [((n % W + crop.x + 0.5) * scale) / texture.width, ((Math.floor(n / W) + crop.y + 0.5) * scale) / texture.height];
   };
   return {
-    rings, mode, inferred, hiddenUVAt, crop: { ...crop, scale, mask, drawn, dist, radius }, inscribedRadius, blendRadius, halfDepth,
+    rings, mode, inferred, hiddenUVAt, crop: { ...crop, scale, mask, drawn, dist, radius }, inscribedRadius, blendRadius, halfDepth, zones, filletRadius: fillet, contact,
     heightAt: height, localHalfDepthAt: (x, y) => {
       const i = cell(x, y);
       if (i < 0 || !mask[i]) return 0;

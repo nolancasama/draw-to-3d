@@ -1,4 +1,20 @@
-import type { ConversionMethod, ConversionSettings, Diagnostic, ExtrudeSettings, MethodSettings, QualityPreset } from './types';
+import type { AnatomyControls, ConversionMethod, ConversionSettings, Diagnostic, ExtrudeSettings, MethodSettings, QualityPreset } from './types';
+
+/** Anatomy control defaults (DESIGN_DECISIONS "Anatomy controls"). Each 0..1. */
+export const DEFAULT_ANATOMY_CONTROLS: Readonly<AnatomyControls> = Object.freeze({
+  inkRemoval: 1, partOverlap: 0.25, jointBlend: 0, earInflation: 0.65, hiddenCompletion: 0.85, normalSmoothing: 0.15,
+});
+export const ANATOMY_CONTROL_KEYS = Object.keys(DEFAULT_ANATOMY_CONTROLS) as (keyof AnatomyControls)[];
+
+/** The settings' anatomy controls, each clamped to 0..1, defaults where missing. */
+export function anatomyControls(s: ConversionSettings): AnatomyControls {
+  const out = { ...DEFAULT_ANATOMY_CONTROLS };
+  for (const k of ANATOMY_CONTROL_KEYS) {
+    const v = s.anatomy?.[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.max(0, Math.min(1, v));
+  }
+  return out;
+}
 
 const BACK = { backFace: 'through' as const, backColor: [220, 220, 220, 255] as [number, number, number, number] };
 
@@ -61,6 +77,7 @@ export function defaultSettings(preset: 'assisted' | 'faithful' = 'assisted', qu
       maxTriangles: q.maxTriangles,
       timeoutMs: q.timeoutMs,
     },
+    anatomy: { ...DEFAULT_ANATOMY_CONTROLS },
   };
 }
 
@@ -184,5 +201,9 @@ export function validateSettings(s: ConversionSettings): Diagnostic[] {
   num('limits.maxContourPoints', l.maxContourPoints, 3, 1e8);
   num('limits.maxTriangles', l.maxTriangles, 1, 1e8);
   num('limits.timeoutMs', l.timeoutMs, 1, 600000);
+  if (s.anatomy !== undefined) {
+    if (!isObj(s.anatomy)) bad('anatomy', 'is invalid');
+    else for (const k of ANATOMY_CONTROL_KEYS) num(`anatomy.${k}`, s.anatomy[k], 0, 1);
+  }
   return out;
 }
