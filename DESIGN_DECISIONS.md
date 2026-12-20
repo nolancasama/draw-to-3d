@@ -608,3 +608,92 @@ their ends, and the profile did not resemble the 2D drawing.
 - Legs drawn as single lines stay line-thin.
 - Depth offsets shear the body slightly at leg joins.
 - GLB export does not carry the skin yet.
+
+## 2026-12-20 — Independent anatomical volumes with local joints (plan review)
+
+The user's review of the one-body build: the head and torso look fused into
+one volume. The "Independent anatomical volumes and natural joints" plan was
+reviewed and accepted with changes. Not integrated into Magic Stationery.
+
+This decision supersedes the previous one, which built animals as one
+continuous skinned body. Both earlier builds failed for a reason this design
+has to avoid:
+- The first parts build (4eb28f2) looked like "two shapes put together".
+  Parts were cut flat at the analysis boundary, legs were tubes that pinched,
+  and the outline drifted from the drawing.
+- The one-body build (94cde86) lost the separate volumes.
+
+**Accepted.**
+- Each recognised part (torso, head, neck, legs, ears, tail, muzzle) is its
+  own closed mesh, with its own depth field, its own centre in depth, and its
+  own rig bone.
+- Hidden contours are completed where parts overlap.
+- Joints are local. There is no global smoothing.
+- Semantic texture, the debug views, and cat/dog acceptance in front and side
+  views.
+
+**Modified.**
+- **The silhouette stays the drawing.** Hidden-contour completion closes each
+  cut with a smooth curve. The curve is a cubic Hermite between the cut's two
+  outline endpoints, along the outline's tangents, with a convexity bias for
+  head and torso. It is clipped to the drawn silhouette.
+  - Completed pixels lie behind a neighbouring part. From the drawing's own
+    view, the outline of the assembly is exactly the drawn outline.
+  - The area added to one part is capped at 35% of its drawn area. Past the
+    cap, completion falls back to the plain buried overlap.
+  - The template is used only for the role-based convexity bias and depth.
+    It never adds shape.
+  - *Rejected:* fitting an ellipse or template to each head or torso. It
+    overrides children's proportions and fails on non-oval shapes.
+- **Which parts are completed.**
+  - Head and torso are completed. A neck, if found, is completed at both ends.
+  - Legs, tail, ears and muzzle keep their drawn region. They are extended
+    into their parent by a buried overlap of about 1.5 times their own
+    inscribed radius, as the hidden far legs already are.
+  - Depth is measured from the part's own boundary. For a completed part,
+    the completed curve counts as boundary, so the head is round all the way
+    round. For an extended part, the buried edge does not count as boundary,
+    so a limb reaches the body at full thickness.
+- **Joints are flare collars, not a merged mesh.**
+  - Within a blend radius of the joint (about 0.35 times the child's
+    inscribed radius, at least 2 analysis px), the child's mask is widened
+    and its height is raised, fading to nothing at the blend radius. This
+    makes a rounded shoulder, hip, tail base or ear base.
+  - In the same zone, skin weights blend from the child's bone to the parent's.
+    The collar therefore stays attached when the part rotates.
+  - Everywhere else, each vertex is weighted 1 to its own part.
+  - The head joins the torso through the neck part if one exists. Otherwise
+    it joins through a controlled overlap: in a front view the head sits
+    forward of the torso by about 0.35 of the torso's half-depth, so it reads
+    as in front.
+  - *Rejected again:* SDF smooth union with marching cubes (Chromebook cost,
+    loses the exact drawn outline). Also rejected: blending one mesh's
+    surface onto another's. Coincident surfaces z-fight.
+- **Overlap versus decoration.** No new classifier. The analysis already
+  decides what is a part and what is a mark (enclosure size and exposure
+  rules). Completion happens only across cuts between parts, never across a
+  decoration.
+- **Muzzle and species features.** Built only when the analysis labels them.
+  Nothing is synthesised.
+- **Texture.**
+  - Each part samples the drawing at its own front.
+  - A completed (hidden) area takes its part's representative colour on both
+    sides, never the overlapping part's drawing. Without this, the torso
+    hidden behind the head would show the head's face.
+  - Backs keep the per-part representative colour, so faces are never
+    mirrored.
+  - Outline and join-ink removal (eraseOutlineInk, eraseBoundaryInk) is kept.
+- **Animation readiness.** There was no animation, only rig data. A lab pose
+  preview is added: head turn, tail wag, leg swing and ear flick. It runs
+  within joint limits and skins vertices on the CPU from MeshPart.skin.
+  Acceptance poses each joint to its limit and checks that each child stays
+  attached to its parent.
+- **Contract version 5, additive.**
+  - AnatomyDebug gains completed contours (with the inferred segments marked)
+    and joint blend regions.
+  - The skin keeps its v4 form. Each part mesh carries a skin whose
+    influences are its own bone and, in the collar, its parent.
+- **Budget.** Median animal `reconstruct()` must stay at most 260 ms in
+  `anatomy:build-probe` on NolanPC. That is the first parts build's figure;
+  the one-body build is 183 ms. Per-part fields are computed on each part's
+  bounding box, not on the whole grid.
