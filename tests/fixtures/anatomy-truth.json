@@ -1,0 +1,554 @@
+{
+  "anatomy-outline-dog": {
+    "view": "side-right",
+    "parts": [
+      {"point": [300, 295], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [470, 234], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [360, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [225, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [130, 266], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [460, 164], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"},
+      {"point": [541, 224], "role": "muzzle", "side": "center", "parent": "head", "anchor": "face"}
+    ],
+    "depth": []
+  },
+  "anatomy-filled-cat": {
+    "view": "side-left",
+    "parts": [
+      {"point": [299, 300], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [145, 211], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [217, 409], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [373, 409], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [483, 225], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [115, 151], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [180, 155], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top", "sideUncertain": true}
+    ],
+    "depth": [],
+    "notes": "The continuous silhouette shows two ears, but gives no cue for which ear is nearer."
+  },
+  "anatomy-overlap-dog": {
+    "view": "side-right",
+    "parts": [
+      {"point": [300, 295], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [461, 240], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [360, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [225, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [130, 266], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [400, 155], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"}
+    ],
+    "depth": [
+      {"front": [461, 240], "back": [300, 295]}
+    ]
+  },
+  "anatomy-front-cat": {
+    "view": "front",
+    "parts": [
+      {"point": [300, 352], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [300, 207], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [227, 144], "role": "ear", "side": "left", "parent": "head", "anchor": "head-top"},
+      {"point": [373, 144], "role": "ear", "side": "right", "parent": "head", "anchor": "head-top"},
+      {"point": [260, 462], "role": "leg", "side": "left", "parent": "torso", "anchor": "shoulder"},
+      {"point": [340, 462], "role": "leg", "side": "right", "parent": "torso", "anchor": "shoulder"}
+    ],
+    "depth": []
+  },
+  "anatomy-front-tail-cat": {
+    "view": "front",
+    "parts": [
+      {"point": [300, 352], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [300, 207], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [227, 144], "role": "ear", "side": "left", "parent": "head", "anchor": "head-top"},
+      {"point": [373, 144], "role": "ear", "side": "right", "parent": "head", "anchor": "head-top"},
+      {"point": [260, 462], "role": "leg", "side": "left", "parent": "torso", "anchor": "shoulder"},
+      {"point": [340, 462], "role": "leg", "side": "right", "parent": "torso", "anchor": "shoulder"},
+      {"point": [444, 354], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"}
+    ],
+    "depth": [
+      {"front": [300, 352], "back": [444, 354]}
+    ]
+  },
+  "anatomy-two-leg-dog": {
+    "view": "side-left",
+    "parts": [
+      {"point": [300, 295], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [130, 234], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [240, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [375, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [470, 266], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [140, 164], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"},
+      {"point": [59, 224], "role": "muzzle", "side": "center", "parent": "head", "anchor": "face"}
+    ],
+    "depth": []
+  },
+  "anatomy-decorated-dog": {
+    "view": "side-right",
+    "parts": [
+      {"point": [311, 300], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [467, 233], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [360, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [225, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [130, 266], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [460, 164], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"},
+      {"point": [541, 224], "role": "muzzle", "side": "center", "parent": "head", "anchor": "face"}
+    ],
+    "depth": []
+  },
+  "anatomy-oversized-head": {
+    "view": "side-right",
+    "parts": [
+      {"point": [231, 320], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [413, 258], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [278, 387], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [197, 387], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [112, 286], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [372, 155], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"}
+    ],
+    "depth": []
+  },
+  "anatomy-lined-cat": {
+    "view": "side-right",
+    "parts": [
+      {"point": [296, 320], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [440, 248], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [365, 416], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [230, 416], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [136, 230], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [419, 184], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [481, 185], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top", "sideUncertain": true}
+    ],
+    "depth": [
+      {"front": [440, 248], "back": [419, 184]},
+      {"front": [440, 248], "back": [481, 185]},
+      {"front": [296, 320], "back": [365, 416]},
+      {"front": [296, 320], "back": [230, 416]},
+      {"front": [296, 320], "back": [136, 230]}
+    ],
+    "notes": "Both ears are obviously ears and sit behind the head contour. Their order relative to each other is ambiguous."
+  },
+  "anatomy-lined-dog": {
+    "view": "front",
+    "parts": [
+      {"point": [300, 348], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [300, 175], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [266, 467], "role": "leg", "side": "left", "parent": "torso", "anchor": "shoulder"},
+      {"point": [334, 467], "role": "leg", "side": "right", "parent": "torso", "anchor": "shoulder"},
+      {"point": [220, 226], "role": "ear", "side": "left", "parent": "head", "anchor": "head-top"},
+      {"point": [380, 226], "role": "ear", "side": "right", "parent": "head", "anchor": "head-top"},
+      {"point": [300, 242], "role": "muzzle", "side": "center", "parent": "head", "anchor": "face"}
+    ],
+    "depth": [
+      {"front": [300, 175], "back": [220, 226]},
+      {"front": [300, 175], "back": [380, 226]},
+      {"front": [300, 348], "back": [266, 467]},
+      {"front": [300, 348], "back": [334, 467]},
+      {"front": [300, 242], "back": [300, 175]}
+    ]
+  },
+  "anatomy-messy-gap": {
+    "view": "side-right",
+    "parts": [
+      {"point": [300, 295], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [470, 234], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [360, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [225, 411], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [130, 266], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [460, 164], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"},
+      {"point": [541, 224], "role": "muzzle", "side": "center", "parent": "head", "anchor": "face"}
+    ],
+    "depth": []
+  },
+  "qd-horse-1": {
+    "view": "side-right",
+    "parts": [
+      {"point": [285, 274], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [505, 109], "role": "head", "side": "center", "parent": "neck", "anchor": "other"},
+      {"point": [465, 212], "role": "neck", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [67, 359], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [209, 376], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "uncertain": true},
+      {"point": [322, 393], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "uncertain": true},
+      {"point": [401, 389], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "uncertain": true},
+      {"point": [490, 75], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The three single-stroke legs have no off-ink interiors. They are shown as uncertain landmarks. The tiny mark above the head may be an ear."
+  },
+  "qdh-dog-3": {
+    "view": "side-left",
+    "parts": [
+      {"point": [265, 225], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [97, 251], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base", "uncertain": true},
+      {"point": [153, 467], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [284, 475], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [472, 150], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The left end has no separate head contour. The single-stroke tail has no interior, and the two leg sides have no occlusion cue."
+  },
+  "qdh-dog-6": {
+    "view": "side-left",
+    "parts": [
+      {"point": [360, 293], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [143, 234], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [242, 219], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"},
+      {"point": [183, 402], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [252, 397], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [379, 391], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip"},
+      {"point": [444, 384], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [492, 181], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"}
+    ],
+    "depth": [
+      {"front": [242, 219], "back": [143, 234]},
+      {"front": [242, 219], "back": [360, 293]},
+      {"front": [360, 293], "back": [379, 391]}
+    ],
+    "notes": "The floppy ear cuts across the head and shoulder. The belly cuts off one rear leg. Front legs share an exterior outline with no overlap cue."
+  },
+  "qdh-dog-8": {
+    "view": "side-right",
+    "parts": [
+      {"point": [305, 140], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [475, 121], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [221, 196], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [259, 195], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [322, 195], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [389, 201], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [124, 74], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [
+      {"front": [475, 121], "back": [305, 140], "uncertain": true}
+    ],
+    "notes": "Four open leg shapes hang below the body. The ruled strokes at the neck cross without a clear front edge. The tail is drawn as one line."
+  },
+  "qdh-dog-9": {
+    "view": "side-right",
+    "parts": [
+      {"point": [214, 201], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [405, 118], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [347, 109], "role": "ear", "side": "right", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [495, 85], "role": "ear", "side": "left", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [126, 350], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "uncertain": true},
+      {"point": [203, 334], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "uncertain": true},
+      {"point": [325, 326], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "uncertain": true},
+      {"point": [369, 316], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "uncertain": true}
+    ],
+    "depth": [
+      {"front": [405, 118], "back": [214, 201]}
+    ],
+    "notes": "The body extends left from a right-hand head whose face is turned toward the viewer. The single-stroke legs have no interior. The lines beneath the chin do not identify a clear separate muzzle."
+  },
+  "qdh-dog-10": {
+    "view": "side-left",
+    "parts": [
+      {"point": [321, 178], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [144, 107], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [225, 282], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [274, 287], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [367, 305], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [428, 305], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [517, 149], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"}
+    ],
+    "depth": [],
+    "notes": "The head and legs share the outer contour. The contour does not establish which leg in either pair is nearer."
+  },
+  "qdh-dog-11": {
+    "view": "side-left",
+    "parts": [
+      {"point": [343, 161], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [155, 145], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [178, 88], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [233, 209], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [452, 232], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "uncertain": true},
+      {"point": [521, 140], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [
+      {"front": [155, 145], "back": [343, 161]}
+    ],
+    "notes": "The closed face sits in front of the body join. The legs have no side cue, and the rear leg and tail are too narrow for stable interior samples."
+  },
+  "qdh-dog-14": {
+    "view": "side-left",
+    "uncertain": true,
+    "parts": [
+      {"point": [285, 103], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [82, 92], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base", "uncertain": true},
+      {"point": [105, 169], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [161, 204], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [394, 140], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [444, 198], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [520, 155], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The open left outline has no identifiable head. The hanging shape on the right may be a tail or a leg. Left-facing is tentative."
+  },
+  "qdh-cat-11": {
+    "view": "side-left",
+    "parts": [
+      {"point": [409, 343], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [178, 324], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [96, 230], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [279, 204], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [319, 421], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "uncertain": true},
+      {"point": [381, 430], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "uncertain": true},
+      {"point": [438, 430], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "uncertain": true},
+      {"point": [526, 250], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [
+      {"front": [178, 324], "back": [409, 343]},
+      {"front": [178, 324], "back": [96, 230]}
+    ],
+    "notes": "The head outline cuts off the torso and the left ear root. Ear sides are ambiguous. The line-only legs and tail have no interiors."
+  },
+  "qdh-cat-12": {
+    "view": "side-right",
+    "parts": [
+      {"point": [272, 152], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [465, 145], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [444, 106], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [506, 103], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [170, 226], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [239, 234], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip"},
+      {"point": [305, 231], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [379, 230], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [93, 150], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [
+      {"front": [465, 145], "back": [272, 152], "uncertain": true},
+      {"front": [170, 226], "back": [239, 234]}
+    ],
+    "notes": "The leftmost leg crosses the belly line and cuts off the adjoining leg at its root. The neck has crossing contours, and the tail could be an extension of the torso outline."
+  },
+  "qdh-horse-1": {
+    "view": "side-left",
+    "parts": [
+      {"point": [351, 195], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [144, 158], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [135, 117], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [183, 116], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [204, 267], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [254, 282], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [437, 267], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [478, 258], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [537, 170], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The tail is a stroke-only landmark."
+  },
+  "qdh-horse-2": {
+    "view": "side-left",
+    "parts": [
+      {"point": [381, 219], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [121, 142], "role": "head", "side": "center", "parent": "neck", "anchor": "other"},
+      {"point": [193, 153], "role": "neck", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [237, 319], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [493, 300], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [218, 64], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true, "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "Two legs are visible without a near/far cue. The short stroke at the poll may represent an ear."
+  },
+  "qdh-horse-3": {
+    "view": "side-left",
+    "parts": [
+      {"point": [315, 316], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [125, 211], "role": "head", "side": "center", "parent": "neck", "anchor": "other"},
+      {"point": [196, 226], "role": "neck", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [118, 89], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [219, 86], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [189, 422], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [240, 421], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [387, 430], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [436, 450], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [500, 281], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"}
+    ],
+    "depth": [
+      {"front": [315, 316], "back": [500, 281]}
+    ],
+    "notes": "The mane is represented by strokes adjoining the neck. The rump contour interrupts the tail root."
+  },
+  "qdh-horse-4": {
+    "view": "side-right",
+    "parts": [
+      {"point": [340, 185], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [476, 124], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [156, 128], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [241, 291], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [266, 282], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [422, 292], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [395, 298], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true}
+    ],
+    "depth": [
+      {"front": [340, 185], "back": [156, 128], "uncertain": true},
+      {"front": [340, 185], "back": [241, 291]},
+      {"front": [340, 185], "back": [422, 292]},
+      {"front": [340, 185], "back": [395, 298]},
+      {"front": [422, 292], "back": [395, 298], "uncertain": true}
+    ],
+    "notes": "The belly line covers three roots. The foreleg lines meet again lower down without a clear occlusion direction."
+  },
+  "qdh-horse-5": {
+    "view": "side-left",
+    "parts": [
+      {"point": [313, 114], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [142, 95], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [479, 183], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [221, 197], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [251, 204], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [338, 195], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [371, 226], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true}
+    ],
+    "depth": [
+      {"front": [313, 114], "back": [221, 197]},
+      {"front": [313, 114], "back": [251, 204]},
+      {"front": [313, 114], "back": [338, 195], "uncertain": true},
+      {"front": [313, 114], "back": [371, 226], "uncertain": true},
+      {"front": [313, 114], "back": [479, 183], "uncertain": true}
+    ],
+    "notes": "The belly line covers the front roots. Short hind-leg strokes cross the belly line without enough evidence to assign order."
+  },
+  "qdh-horse-6": {
+    "view": "side-left",
+    "parts": [
+      {"point": [268, 172], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [122, 125], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [450, 111], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [125, 327], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [214, 337], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [307, 335], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [382, 319], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true}
+    ],
+    "depth": [
+      {"front": [268, 172], "back": [450, 111]}
+    ],
+    "notes": "The tail emerges behind the continuous rump outline."
+  },
+  "qdh-horse-7": {
+    "view": "side-right",
+    "parts": [
+      {"point": [352, 175], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [494, 104], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [82, 232], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [276, 286], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [316, 287], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [377, 284], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [429, 270], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true}
+    ],
+    "depth": [],
+    "notes": "The head outline is open and nearly separated from the back."
+  },
+  "qdh-horse-8": {
+    "view": "side-right",
+    "parts": [
+      {"point": [258, 170], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [501, 141], "role": "head", "side": "center", "parent": "neck", "anchor": "other", "attachmentUncertain": true},
+      {"point": [359, 167], "role": "neck", "side": "center", "parent": "torso", "anchor": "neck-base", "uncertain": true},
+      {"point": [90, 217], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [113, 286], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [148, 316], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [349, 310], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [325, 270], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true}
+    ],
+    "depth": [
+      {"front": [258, 170], "back": [90, 217], "uncertain": true}
+    ],
+    "notes": "The neck blends with the barrel, and mane strokes continue into that area."
+  },
+  "qdh-horse-9": {
+    "view": "side-left",
+    "parts": [
+      {"point": [321, 189], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [115, 185], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [156, 88], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top", "sideUncertain": true},
+      {"point": [190, 311], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [265, 281], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [357, 319], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [398, 270], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [516, 233], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The shape at the far right may be a tail integrated into the rump contour."
+  },
+  "qdh-horse-10": {
+    "view": "side-right",
+    "parts": [
+      {"point": [301, 208], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [512, 105], "role": "head", "side": "center", "parent": "neck", "anchor": "other", "attachmentUncertain": true},
+      {"point": [474, 176], "role": "neck", "side": "center", "parent": "torso", "anchor": "neck-base", "uncertain": true},
+      {"point": [195, 299], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [440, 297], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [106, 287], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The densely stroked tail is a landmark. The neck flows into the torso."
+  },
+  "qdh-horse-11": {
+    "view": "side-right",
+    "parts": [
+      {"point": [280, 129], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [468, 116], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [83, 318], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [140, 223], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [345, 223], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [392, 267], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true}
+    ],
+    "depth": [],
+    "notes": "The outline is open at the rump."
+  },
+  "qdh-horse-12": {
+    "view": "side-right",
+    "parts": [
+      {"point": [250, 158], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [426, 101], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [143, 236], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [181, 222], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true, "uncertain": true},
+      {"point": [226, 234], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true}
+    ],
+    "depth": [
+      {"front": [426, 101], "back": [250, 158], "uncertain": true}
+    ],
+    "notes": "The large forward region rises from the torso. Its internal neck/head division is unspecified."
+  },
+  "qdh-horse-13": {
+    "view": "side-left",
+    "parts": [
+      {"point": [357, 242], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [110, 151], "role": "head", "side": "center", "parent": "neck", "anchor": "other"},
+      {"point": [183, 186], "role": "neck", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [181, 345], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [260, 344], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [419, 352], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [481, 335], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [512, 207], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The zigzag strokes along the neck are mane. The rump curl may indicate a tail."
+  },
+  "qdh-horse-14": {
+    "view": "side-right",
+    "parts": [
+      {"point": [267, 280], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [461, 103], "role": "head", "side": "center", "parent": "neck", "anchor": "other"},
+      {"point": [398, 179], "role": "neck", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [178, 370], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true, "uncertain": true},
+      {"point": [260, 375], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true, "uncertain": true},
+      {"point": [398, 369], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true, "uncertain": true},
+      {"point": [86, 351], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump", "uncertain": true}
+    ],
+    "depth": [],
+    "notes": "The legs and tail are sketched with strokes and shown as landmarks."
+  },
+  "qdh-horse-15": {
+    "view": "side-left",
+    "parts": [
+      {"point": [341, 175], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [106, 115], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [151, 303], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [235, 300], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder", "sideUncertain": true},
+      {"point": [390, 307], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip", "sideUncertain": true},
+      {"point": [453, 304], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip", "sideUncertain": true}
+    ],
+    "depth": [
+      {"front": [151, 303], "back": [235, 300], "uncertain": true}
+    ],
+    "notes": "The foreleg outlines cross, with no clear occlusion direction."
+  }
+}

@@ -22,6 +22,8 @@
     "anatomy:probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-probe",
     "anatomy:build-probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-build-probe",
     "anatomy:compare": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-compare",
+    "anatomy:truth-sheet": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-truth-sheet",
+    "anatomy:accuracy": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-accuracy",
     "ink:probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs ink-budget-probe"
   },
   "dependencies": {

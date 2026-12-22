@@ -18,6 +18,8 @@
     "tools/anatomy-probe.ts",
     "tools/anatomy-build-probe.ts",
     "tools/anatomy-compare.ts",
+    "tools/anatomy-truth-sheet.ts",
+    "tools/anatomy-accuracy.ts",
     "tools/ink-budget-probe.ts"
   ]
 }
