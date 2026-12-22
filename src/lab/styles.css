@@ -106,6 +106,10 @@ label.check { display: inline-flex; align-items: center; gap: 5px; cursor: point
 .seg-row button:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
 .seg-row button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
 .note { font-size: 11px; color: var(--muted); margin: 4px 0; }
+.field.correction-row { grid-template-columns: minmax(0, 1fr) auto; }
+.correction-row span { overflow-wrap: anywhere; }
+.correction-row small { display: block; color: var(--muted); }
+.correction-active { margin-top: 10px; }
 
 .msg { border-radius: 6px; padding: 7px 9px; margin: 6px 0; border-left: 3px solid; background: #f8f9fb; }
 .msg.error { border-color: var(--err); background: #fdf1f0; }

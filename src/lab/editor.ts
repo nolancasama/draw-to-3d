@@ -4,6 +4,7 @@ import { applyOp, compositeOver, createRaster, renderLayer, type AnatomyDebug, t
 import { History, rgbaToHex, type LabState } from './state';
 import { PART_COLORS } from './partColors';
 import { drawDepthOverlay } from './depthOverlay';
+import { correctionRegionAt, setCorrectionPivot } from './corrections';
 
 let opSeq = 0;
 const newId = () => `op-${Date.now().toString(36)}-${(opSeq++).toString(36)}`;
@@ -21,7 +22,7 @@ export class Editor {
   private polygon: Point[] = [];
   private hover: Point | null = null;
 
-  constructor(private state: LabState, private history: History, host: HTMLElement) {
+  constructor(private state: LabState, private history: History, host: HTMLElement, private settingsChanged: () => void) {
     this.root = host;
     host.innerHTML = '';
     const stack = document.createElement('div');
@@ -41,6 +42,7 @@ export class Editor {
     state.on('overlays', () => this.drawOverlay());
     state.on('result', () => this.drawOverlay());
     state.on('editor', () => this.drawOverlay());
+    state.on('corrections', () => this.drawOverlay());
   }
 
   /** Call after the document object is replaced (load, undo, gallery). */
@@ -70,7 +72,7 @@ export class Editor {
     stack.style.height = `${Math.floor(height * s)}px`;
     if (this.zoom !== s) {
       this.zoom = s;
-      if (this.state.overlays.depthOrder) this.drawOverlay();
+      if (this.state.overlays.depthOrder || this.state.overlays.anatomy) this.drawOverlay();
     }
   }
 
@@ -158,12 +160,27 @@ export class Editor {
     return [...ops, ...ops.filter((o) => o.kind !== 'image').map((o) => this.mirror(o))];
   }
 
+  private pickCorrectionPoint(p: Point): boolean {
+    const st = this.state.anatomyStagesForDrawing;
+    const { at, pickingPivot } = this.state.correctionSelection;
+    if (pickingPivot && at && st?.anatomy) {
+      setCorrectionPivot(this.state, [...at], [p.x, p.y], this.settingsChanged);
+      return true;
+    }
+    if ((this.state.overlays.anatomy || this.state.overlays.depthOrder) && correctionRegionAt(st, [p.x, p.y])) {
+      this.state.selectCorrectionRegion([p.x, p.y]);
+      return true;
+    }
+    return false;
+  }
+
   private bindPointer(): void {
     const el = this.overlay;
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      el.setPointerCapture(e.pointerId);
       const p = this.toDoc(e);
+      if (this.pickCorrectionPoint(p)) return;
+      el.setPointerCapture(e.pointerId);
       const tool = this.state.editor.tool;
       if (tool === 'fill') {
         const ed = this.state.editor;
@@ -207,6 +224,8 @@ export class Editor {
 
   /** Enter closes a polygon, Escape cancels it. Returns true if handled. */
   handleKey(e: KeyboardEvent): boolean {
+    const { at, pickingPivot } = this.state.correctionSelection;
+    if (e.key === 'Escape' && pickingPivot) { this.state.selectCorrectionRegion(at); return true; }
     if (this.state.editor.tool !== 'polygon' || !this.polygon.length) return false;
     if (e.key === 'Enter') { this.finishPolygon(); return true; }
     if (e.key === 'Escape') { this.polygon = []; this.drawOverlay(); return true; }
@@ -315,7 +334,11 @@ export class Editor {
         for (const p of this.polygon) { c.beginPath(); c.arc(p.x, p.y, 4, 0, Math.PI * 2); c.fill(); c.stroke(); }
       });
     }
-    if (this.hover && !this.drag && (ed.tool === 'brush' || ed.tool === 'eraser')) {
+    const pick = this.state.correctionSelection.pickingPivot;
+    const selecting = this.hover && (this.state.overlays.anatomy || this.state.overlays.depthOrder) &&
+      correctionRegionAt(this.state.anatomyStagesForDrawing, [this.hover.x, this.hover.y]);
+    this.overlay.style.cursor = selecting && !pick ? 'pointer' : '';
+    if (this.hover && !this.drag && !pick && !selecting && (ed.tool === 'brush' || ed.tool === 'eraser')) {
       c.strokeStyle = 'rgba(0,0,0,0.45)'; c.lineWidth = 1;
       c.beginPath(); c.arc(this.hover.x, this.hover.y, ed.width / 2, 0, Math.PI * 2); c.stroke();
     }
@@ -490,5 +513,14 @@ export class Editor {
       }
     }
     if (ov.depthOrder && an) drawDepthOverlay(c, an, st.maskScale, this.zoom);
+    const { at, pickingPivot } = this.state.correctionSelection;
+    if (at && (ov.anatomy || ov.depthOrder || pickingPivot)) {
+      const selection = correctionRegionAt(this.state.anatomyStagesForDrawing, at);
+      if (selection?.outline.length) {
+        ring(selection.outline);
+        c.strokeStyle = '#fff'; c.lineWidth = 4 / this.zoom; c.stroke();
+        c.strokeStyle = '#1755a8'; c.lineWidth = 2 / this.zoom; c.stroke();
+      }
+    }
   }
 }

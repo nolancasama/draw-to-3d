@@ -110,10 +110,11 @@ function mergeRelations(relations: readonly DepthRelation[]): Map<string, DepthR
 }
 
 /** Assign near/far from evidence within an existing anatomical pair, keeping its attachment. */
-export function applyDepthSides(view: AnatomyView, parts: LayoutPart[], evidence: DepthRelation[]): Map<string, string> {
+export function applyDepthSides(view: AnatomyView, parts: LayoutPart[], evidence: DepthRelation[], explicit?: ReadonlySet<string | undefined>): Map<string, string> {
   const renamed = new Map<string, string>();
   if (view === 'side-left' || view === 'side-right') {
-    const contour = mergeRelations(evidence.filter(r => r.evidence === 'contour'));
+    // Hand depth corrections (confidence 1) decide a pair like confident contour evidence.
+    const contour = mergeRelations(evidence.filter(r => r.evidence === 'contour' || r.evidence === 'override'));
     const wins = (front: string, back: string) => {
       const p = contour.get(pairKey(front, back))?.confidence ?? 0;
       const against = contour.get(pairKey(back, front))?.confidence ?? 0;
@@ -123,6 +124,8 @@ export function applyDepthSides(view: AnatomyView, parts: LayoutPart[], evidence
       if (sideOf(near) !== 'near' || !near.parent) continue;
       const far = parts.find(p => p.id === near.id.replace(/-near$/, '-far') && p.parent === near.parent);
       if (!far || far === near) continue;
+      // A hand-set side is never swapped by evidence.
+      if (explicit?.has(near.id) || explicit?.has(far.id)) continue;
       const parent = near.parent;
       const farWins = wins(far.id, near.id);
       const nearWins = wins(near.id, far.id);

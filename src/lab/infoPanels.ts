@@ -2,6 +2,7 @@ import type { ConversionResult, Measured, PhysicalProperties, Vec3 } from '../en
 import type { ViewportStats } from './viewport';
 import type { LabState } from './state';
 import { DEPTH_OVERLAY_COLORS } from './depthOverlay';
+import { buildCorrections } from './corrections';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const m = (v: number) => (Math.abs(v) >= 1 ? `${v.toFixed(3)} m` : `${(v * 100).toFixed(1)} cm`);
@@ -94,6 +95,7 @@ export interface DebugHooks {
   setNormals: (on: boolean) => void;
   setBounds: (on: boolean) => void;
   setOriginalTexture: (on: boolean) => void;
+  settingsChanged: () => void;
 }
 
 /** Static controls are built once; dynamic readouts refresh via updateDebug. */
@@ -129,10 +131,11 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
       <label class="check"><input type="checkbox" data-ov="zones" data-testid="ov-zones"> Volume zones: <span style="color:#286eff">hidden completion</span>, <span style="color:#e07a00">buried overlap</span>, <span style="color:#9640dc">joint fillet</span></label><br>
       <label class="check"><input type="checkbox" data-ov="attachment" data-testid="ov-attachment"> Head attachment: <span style="color:#00a0b0">head–body overlap</span>, pivot, forward offset</label><br>
       <label class="check"><input type="checkbox" data-ov="depthOrder" data-testid="ov-depthOrder"> Depth order</label>
-      <p class="note">0 = nearest. <span style="color:${DEPTH_OVERLAY_COLORS.contour}">Contour</span> and <span style="color:${DEPTH_OVERLAY_COLORS.anatomy}">anatomy</span> arrows run front to back. Dashed arrows were removed.</p>
+      <p class="note">0 = nearest. <span style="color:${DEPTH_OVERLAY_COLORS.contour}">Contour</span>, <span style="color:${DEPTH_OVERLAY_COLORS.anatomy}">anatomy</span> and <span style="color:${DEPTH_OVERLAY_COLORS.override}">correction</span> arrows run front to back. Dashed arrows were removed.</p>
       <label class="check"><input type="checkbox" data-ov="missing" data-testid="ov-missing"> Missing silhouette (magenta)</label><br>
       <label class="check"><input type="checkbox" data-ov="silhouette" data-testid="ov-silhouette"> Silhouette match <span style="color:#d01010">missing</span> / <span style="color:#1464ef">extra</span></label>
     </div>
+    <div class="section" data-testid="corrections"></div>
     <div class="section"><div class="section-head"><h4>Show in 3D</h4></div>
       <label class="check"><input type="checkbox" data-v3="normals"> Vertex normals</label><br>
       <label class="check"><input type="checkbox" data-v3="bounds"> Bounding box</label><br>
@@ -150,6 +153,7 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
   host.querySelectorAll<HTMLInputElement>('[data-v3]').forEach((cb) => {
     cb.addEventListener('change', () => (cb.dataset.v3 === 'normals' ? hooks.setNormals(cb.checked) : cb.dataset.v3 === 'original' ? hooks.setOriginalTexture(cb.checked) : hooks.setBounds(cb.checked)));
   });
+  buildCorrections(host.querySelector<HTMLElement>('[data-testid=corrections]')!, state, hooks.settingsChanged);
 }
 
 export function updateDebug(host: HTMLElement, r: ConversionResult | null, vs: ViewportStats | null): void {

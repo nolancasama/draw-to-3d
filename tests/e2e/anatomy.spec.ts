@@ -176,3 +176,42 @@ test('head attachment controls rebuild the head only; a small triangle budget ke
   expect(small.texture).toBe(reset.texture);
   await expectNoErrors(errors);
 });
+
+test('a hand correction from the Corrections panel regenerates the reconstruction', async ({ page }) => {
+  const errors = await openLab(page);
+  await lab.loadGallery(page, 'anatomy-outline-dog');
+  await lab.settle(page);
+  const legs = () => page.evaluate(() => (window as any).__lab.state.result.anatomy.parts
+    .filter((p: any) => p.role === 'leg').map((p: any) => `${p.id}:${p.side}:${p.source}`).sort());
+  const before = await legs();
+  // A point well inside the drawn front-near leg, read from the debug labels (document px).
+  const point = await page.evaluate(() => {
+    const st = (window as any).__lab.state.result.diagnostics.stages, { width, height, data } = st.anatomy.labels;
+    const label = st.anatomy.regions.findIndex((r: any) => r.partId === 'leg-front-near') + 1;
+    let sx = 0, sy = 0, n = 0;
+    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      if (data[i] === label && data[i - 1] === label && data[i + 1] === label && data[i - width] === label && data[i + width] === label) { sx += x; sy += y; n++; }
+    }
+    return { x: (sx / n + 0.5) * st.maskScale, y: (sy / n + 0.5) * st.maskScale };
+  });
+  await page.locator('.tabs [data-tab=debug]').click();
+  await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.depthOrder = true; l.state.emit('overlays'); });
+  const box = (await page.getByTestId('draw-overlay').boundingBox())!;
+  const s = box.width / await page.evaluate(() => (window as any).__lab.state.doc.width);
+  await page.mouse.click(box.x + point.x * s, box.y + point.y * s);
+  await expect(page.getByTestId('correction-side')).toBeVisible();
+  await page.getByTestId('correction-side').selectOption('far');
+  await expect.poll(async () => { await lab.settle(page); return (await legs()).join(' '); }).not.toBe(before.join(' '));
+  const after = await page.evaluate(() => {
+    const r = (window as any).__lab.state.result;
+    return { overrides: r.diagnostics.stages.anatomy.overrides, settings: (window as any).__lab.state.settings.anatomyOverrides,
+      far: r.anatomy.parts.find((p: any) => p.id === 'leg-front-far' && p.source === 'drawn') };
+  });
+  expect(after.settings.parts).toHaveLength(1);
+  expect(after.overrides[0]).toMatchObject({ kind: 'part', applied: true });
+  expect(after.far).toBeTruthy();
+  await page.getByTestId('correction-clear').click();
+  await expect.poll(async () => { await lab.settle(page); return (await legs()).join(' '); }).toBe(before.join(' '));
+  await expectNoErrors(errors);
+});

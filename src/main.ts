@@ -16,7 +16,7 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 
 const state = new LabState();
 const history = new History();
-const editor = new Editor(state, history, $('#canvas-host'));
+const editor = new Editor(state, history, $('#canvas-host'), settingsChanged);
 const viewport = new Viewport($('#viewport-host'));
 const client = new ConversionClient();
 const gallery = buildGallery();
@@ -55,6 +55,7 @@ function convertNow(): Promise<void> {
   clearTimeout(pendingTimer);
   const seq = ++convertSeq;
   setStatus('Converting…', 'busy');
+  const overrides = state.settings.anatomyOverrides;
   const req = { drawing: state.doc, assets: state.assets, settings: structuredClone(state.settings), debug: true };
   let job;
   if (state.recon.selection === 'auto') {
@@ -66,6 +67,7 @@ function convertNow(): Promise<void> {
   }
   const p = job.then((out) => {
     if ('cancelled' in out || seq !== convertSeq) return;
+    state.resultSource = { drawing: req.drawing, overrides };
     applyResult(out);
   });
   lastConvertDone = p;
@@ -345,6 +347,7 @@ async function loadGallery(id: string): Promise<void> {
   state.doc = doc;
   state.activeLayerId = doc.layers[0].id;
   state.settings = settingsForItem(g);
+  state.selectCorrectionRegion(null);
   // Category items demonstrate automatic reconstruction; the others are plain conversion regression cases.
   state.recon = g.category ? { selection: 'auto', recognize: true, category: g.category, style: state.recon.style } :
     { selection: 'manual', recognize: true, category: null, style: state.recon.style };
@@ -392,6 +395,7 @@ async function openProject(text: string): Promise<boolean> {
   state.assets = { ...state.assets, ...assets };
   state.settings = p.project.settings;
   state.activeLayerId = state.doc.layers[0]?.id ?? 'layer-1';
+  state.selectCorrectionRegion(null);
   editor.reset(); syncRail(); buildToolOptions(); rerenderSettings();
   if (failed.length) toast(`${failed.length} image(s) in this project could not be decoded.`);
   state.emit('doc');
@@ -444,7 +448,12 @@ function doExportEngine(): string {
 
 document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((b) => b.addEventListener('click', async () => {
   switch (b.dataset.action) {
-    case 'new': replaceDoc(() => { state.doc = createDocument(state.doc.width, state.doc.height); state.activeLayerId = 'layer-1'; }); break;
+    case 'new': replaceDoc(() => {
+      state.doc = createDocument(state.doc.width, state.doc.height);
+      state.activeLayerId = 'layer-1';
+      delete state.settings.anatomyOverrides;
+      state.selectCorrectionRegion(null);
+    }); break;
     case 'open': $<HTMLInputElement>('#file-open').click(); break;
     case 'save': download('drawing.draw3d.json', serializeProject(state.doc, state.settings), 'application/json'); break;
     case 'import': $<HTMLInputElement>('#file-import').click(); break;
@@ -498,6 +507,7 @@ buildDebug($('#debug-body'), state, {
   setNormals: (on) => viewport.setNormals(on),
   setBounds: (on) => viewport.setBounds(on),
   setOriginalTexture: (on) => viewport.setOriginalTexture(on),
+  settingsChanged,
 });
 renderResults($('#results-body'), state);
 editor.reset();

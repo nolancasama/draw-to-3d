@@ -23,6 +23,8 @@ export interface LayoutPart {
   cuts: Float64Array[];
   /** Joint location on the cut, document px (midpoint of the main cut for drawn parts). */
   pivot: [number, number];
+  /** Requested anatomical pivot, checked against the built collar before it becomes the rig pivot. */
+  pivotOverride?: { point: [number, number]; index: number };
   /** Direction from the pivot along the part, away from the parent (unit, document px axes). */
   axis: [number, number];
   /** Centre line from pivot to tip for elongated parts (legs, tail, trunk), xy pairs; null otherwise. */
@@ -47,8 +49,6 @@ export interface AnatomyLayout {
    * legs are hidden. Building may then add far legs (source 'inferred'); never for a front view.
    */
   hiddenLegsLikely: boolean;
-  /** The centred front-view tail rule claimed a region the texture cleanup used to absorb. */
-  usedFrontTailFallback?: boolean;
   /** Analysis-resolution mask pixels of ink that formed part boundaries (texture removes them). */
   boundaryInk: { width: number; height: number; scale: number; data: Uint8Array };
   debug: AnatomyDebug;

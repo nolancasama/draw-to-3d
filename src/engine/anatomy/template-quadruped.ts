@@ -2,7 +2,7 @@ import type { AnatomyRole, AnatomyView } from '../types';
 import type { Region } from './regions';
 
 export interface Assignment { id: string; role: AnatomyRole; parent: number | null }
-export interface TemplateResult { assignments: Map<number, Assignment>; view: AnatomyView; notes: string[]; usedFrontTailFallback?: boolean }
+export interface TemplateResult { assignments: Map<number, Assignment>; view: AnatomyView; notes: string[] }
 
 /** Contact length in pixel edges, indexed by region label. */
 export function contacts(labels: Int32Array, W: number, H: number, count: number): Uint32Array {
@@ -17,7 +17,7 @@ export function contacts(labels: Int32Array, W: number, H: number, count: number
 }
 
 /** Labels drawn regions; never fits, stretches, or manufactures template geometry. */
-export function labelQuadruped(regions: Region[], contact: Uint32Array, allowFrontTail = true): TemplateResult {
+export function labelQuadruped(regions: Region[], contact: Uint32Array, viewOverride?: AnatomyView): TemplateResult {
   const assignments = new Map<number, Assignment>(), notes: string[] = [];
   const side = regions.length + 1;
   const attached = (a: Region, b: Region) => contact[a.label * side + b.label] > 0;
@@ -32,7 +32,7 @@ export function labelQuadruped(regions: Region[], contact: Uint32Array, allowFro
   }
   if (regions.length === 1) {
     assignments.set(torso.label, { id: 'body', role: 'body', parent: null });
-    return { assignments, view: 'unknown', notes: ['No reliable internal boundary or silhouette neck was found.'] };
+    return { assignments, view: viewOverride ?? 'unknown', notes: ['No reliable internal boundary or silhouette neck was found.'] };
   }
   assignments.set(torso.label, { id: 'torso', role: 'torso', parent: null });
   let head: Region | undefined;
@@ -64,6 +64,7 @@ export function labelQuadruped(regions: Region[], contact: Uint32Array, allowFro
     if (Math.abs(dx) < w(torso) * 0.22 && head.y < torso.y - h(torso) * 0.25 && symmetric) view = 'front';
     else if (Math.abs(dx) >= w(torso) * 0.22) view = dx < 0 ? 'side-left' : 'side-right';
   }
+  view = viewOverride ?? view;
   if (view === 'unknown') notes.push('The view is ambiguous.');
   const orderedLegs = legs.slice().sort((a, b) => a.x - b.x || a.y - b.y || a.label - b.label);
   const slots = new Map<string, number>();
@@ -74,7 +75,7 @@ export function labelQuadruped(regions: Region[], contact: Uint32Array, allowFro
       const n = slots.get(lr) ?? 0;
       key = lr; suffix = `${n === 0 ? 'front' : 'back'}-${lr}`;
     } else {
-      const forward = head ? (r.x - torso.x) * (head.x - torso.x) > 0 : r.x >= torso.x;
+      const forward = viewOverride ? isForward(r, torso, view, head) : head ? (r.x - torso.x) * (head.x - torso.x) > 0 : r.x >= torso.x;
       key = forward ? 'front' : 'back';
       suffix = `${key}-${(slots.get(key) ?? 0) === 0 ? 'near' : 'far'}`;
     }
@@ -106,12 +107,17 @@ export function labelQuadruped(regions: Region[], contact: Uint32Array, allowFro
     // for a clear protrusion outside either side of the torso instead.
     const tailCandidates = regions.filter(r => !assignments.has(r.label) && attached(torso, r) && !hanging(r)
       && r.area < torso.area * 0.5).sort((a, b) => b.area - a.area);
-    const sideTail = tailCandidates.find(r => (r.x - torso.x) * (head!.x - torso.x) < 0);
-    const frontTail = !sideTail && allowFrontTail && view === 'front' ? tailCandidates.find(r => Math.abs(r.x - torso.x) > w(torso) * 0.44
+    const sideTail = tailCandidates.find(r => (r.x - torso.x) * (viewOverride === 'side-left' ? -1 : viewOverride === 'side-right' ? 1 : head!.x - torso.x) < 0);
+    const frontTail = !sideTail && view === 'front' ? tailCandidates.find(r => Math.abs(r.x - torso.x) > w(torso) * 0.44
       && Math.max(torso.minX - r.minX, r.maxX - torso.maxX) >= Math.max(4, w(r) * 0.35, w(torso) * 0.08)) : undefined;
     const tail = sideTail ?? frontTail;
     if (tail) assignments.set(tail.label, { id: 'tail', role: 'tail', parent: torso.label });
-    if (frontTail) return { assignments, view, notes, usedFrontTailFallback: true };
   }
   return { assignments, view, notes };
+}
+
+export function isForward(region: Region, torso: Region, view: AnatomyView, head?: Region): boolean {
+  if (view === 'side-left') return region.x < torso.x;
+  if (view === 'side-right') return region.x > torso.x;
+  return head ? (region.x - torso.x) * (head.x - torso.x) > 0 : region.x >= torso.x;
 }

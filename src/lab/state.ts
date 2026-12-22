@@ -1,4 +1,4 @@
-import type { ConversionResult, ConversionSettings, DrawingDocument, Layer, RasterImage, RGBA, ReconstructionStyle } from '../engine';
+import type { AnatomyOverrides, ConversionResult, ConversionSettings, DrawingDocument, Layer, RasterImage, RGBA, ReconstructionStyle } from '../engine';
 import type { Recognition } from '../recognition';
 import { createDocument, defaultSettings } from '../engine';
 
@@ -31,6 +31,7 @@ export interface DebugOverlays {
 }
 
 type Listener = () => void;
+type Topic = 'doc' | 'settings' | 'editor' | 'result' | 'overlays' | 'status' | 'corrections';
 
 /** Small observable app state. Everything the lab shows derives from here. */
 export class LabState {
@@ -55,15 +56,27 @@ export class LabState {
   recognition: Recognition | null = null;
   recognizerStatus: 'loading' | 'ready' | 'unavailable' = 'loading';
   result: ConversionResult | null = null;
+  resultSource: { drawing: DrawingDocument; overrides: AnatomyOverrides | undefined } | null = null;
   converting = false;
   lastError: string | null = null;
 
+  private correctionPick: { at: readonly [number, number] | null; pickingPivot: boolean } = { at: null, pickingPivot: false };
+  get correctionSelection(): Readonly<typeof this.correctionPick> { return this.correctionPick; }
+  get anatomyStagesForDrawing() {
+    return this.resultSource?.drawing === this.doc ? this.result?.diagnostics.stages : undefined;
+  }
+
+  selectCorrectionRegion(at: readonly [number, number] | null, pickingPivot = false): void {
+    this.correctionPick = { at, pickingPivot };
+    this.emit('corrections');
+  }
+
   private listeners = new Map<string, Set<Listener>>();
-  on(topic: 'doc' | 'settings' | 'editor' | 'result' | 'overlays' | 'status', fn: Listener): void {
+  on(topic: Topic, fn: Listener): void {
     if (!this.listeners.has(topic)) this.listeners.set(topic, new Set());
     this.listeners.get(topic)!.add(fn);
   }
-  emit(topic: 'doc' | 'settings' | 'editor' | 'result' | 'overlays' | 'status'): void {
+  emit(topic: Topic): void {
     this.listeners.get(topic)?.forEach((fn) => fn());
   }
 

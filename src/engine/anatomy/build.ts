@@ -254,6 +254,20 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
         } else inferred.push('The tail keeps its drawn pivot because the rump placement would lose the attached collar at the joint limits.');
       }
     }
+    // A hand-set pivot (AnatomyOverrides.pivots) is used only inside the part's own or its parent's volume:
+    // a joint outside the body would swing the part loose. Collar weights below are computed about it.
+    if (lp.pivotOverride && parent) {
+      const [px, py] = lp.pivotOverride.point;
+      const report = layout.debug.overrides?.find((o) => o.kind === 'pivot' && o.index === lp.pivotOverride!.index);
+      if (volume.localHalfDepthAt(px, py) > 0 || parent.volume.localHalfDepthAt(px, py) > 0) {
+        anchorPivot = [px, py];
+        pivot = world(px, py, volume.localHalfDepthAt(px, py) > 0 ? e.z : parent.z);
+        inferredRoot = true;
+      } else if (report) {
+        report.applied = false;
+        report.reason = 'The pivot lies outside the part and its parent, so the drawn pivot was kept.';
+      }
+    }
     for (let v = 0; v < g.positions.length / 3; v++) {
       // The part's own drawing coordinates (before the sink shift) for its collar lookup.
       let parentWeight = parent ? volume.collarWeightAt(...drawnCoords(v * 3)) : 0;

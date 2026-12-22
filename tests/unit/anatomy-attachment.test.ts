@@ -72,6 +72,13 @@ describe('texture cleanup is independent of the triangle budget', () => {
     const dark = results.map((r) => visibleDark(r));
     for (const d of dark) expect(Math.abs(d - dark[1])).toBeLessThan(0.004);
   });
+
+  test('a recovered front-view tail uses its torso seam for ink cleanup', () => {
+    const r = gallery('anatomy-front-tail-cat');
+    expect(r.reconstruction?.anatomy).toBe('built');
+    expect(r.anatomy?.parts.find((p) => p.role === 'tail')?.inferredRoot).toBe(true);
+    expect(visibleDark(r)).toBe(0);
+  });
 });
 
 describe('open outlines: an unpainted inside is paper, not bled ink', () => {

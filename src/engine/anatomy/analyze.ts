@@ -1,14 +1,15 @@
-import type { AnatomyDebug } from '../types';
+import type { AnatomyDebug, AnatomyOverrides } from '../types';
 import { generateRegionCenterline } from './geometry';
 import { measureOutlineInk } from '../methods/shared';
 import { labelComponents, squaredDistance, type Mask } from '../pipeline/mask';
-import type { AnatomyLayout, LayoutPart } from './layout';
+import { ANATOMY_MIN_CONFIDENCE, type AnatomyLayout, type LayoutPart } from './layout';
 import type { AnatomyInput } from './input';
 import { describeRegions, enclosedRegions, regionRings, type Region } from './regions';
 import { splitConstrictions } from './constrictions';
 import { splitHeadByProfile } from './neck';
 import { contacts, labelQuadruped } from './template-quadruped';
 import { anatomyDepthPriors, applyDepthSides, findContourEvidence, resolveDepthOrder } from './depth';
+import { AnatomyCorrections, hasAnatomyOverrides, pointLabel } from './overrides';
 
 export { prepareAnatomyInput } from './input';
 export type { AnatomyInput } from './input';
@@ -20,21 +21,24 @@ export interface AnatomyAnalysis {
   layout: AnatomyLayout | null;
   /** Why no layout was produced, plain English (null when a layout exists). */
   reason: string | null;
+  overrides?: AnatomyDebug['overrides'];
 }
 
 /** Pure 2D, deterministic, and safe for unsegmentable/malformed drawings. */
-export function analyzeAnatomy(input: AnatomyInput | null): AnatomyLayout | null {
-  return analyzeAnatomyDetailed(input).layout;
+export function analyzeAnatomy(input: AnatomyInput | null, overrides?: AnatomyOverrides): AnatomyLayout | null {
+  return analyzeAnatomyDetailed(input, { overrides }).layout;
 }
 
 /** analyzeAnatomy with the reason when it gives up. Never throws. */
-export function analyzeAnatomyDetailed(input: AnatomyInput | null, { allowFrontTail = true } = {}): AnatomyAnalysis {
-  if (!input) return { layout: null, reason: 'The drawing could not be prepared for analysis.' };
+export function analyzeAnatomyDetailed(input: AnatomyInput | null, { overrides }: { overrides?: AnatomyOverrides } = {}): AnatomyAnalysis {
+  const corrections = overrides && hasAnatomyOverrides(overrides) ? new AnatomyCorrections(overrides) : undefined;
+  const fallback = (reason: string): AnatomyAnalysis => ({ layout: null, reason, ...(corrections ? { overrides: corrections.reports } : {}) });
+  if (!input) return fallback('The drawing could not be prepared for analysis.');
   try {
-    const r = analyze(input, allowFrontTail);
-    return typeof r === 'string' ? { layout: null, reason: r } : { layout: r, reason: null };
+    const r = analyze(input, corrections);
+    return typeof r === 'string' ? fallback(r) : { layout: r, reason: null };
   } catch (e) {
-    return { layout: null, reason: `Anatomy analysis failed: ${e instanceof Error ? e.message : String(e)}` };
+    return fallback(`Anatomy analysis failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -85,7 +89,7 @@ function usefulEnclosure(labels: Int32Array | null, W: number, H: number, area: 
   return big >= 2 ? labels : null;
 }
 
-function analyze(input: AnatomyInput, allowFrontTail: boolean): AnatomyLayout | string {
+function analyze(input: AnatomyInput, corrections?: AnatomyCorrections): AnatomyLayout | string {
   const { image, maskScale: scale, paper } = input;
   const W = input.mask.width, H = input.mask.height, N = W * H;
   if (input.family !== 'quadruped') return `No ${input.family} template yet.`;
@@ -111,7 +115,7 @@ function analyze(input: AnatomyInput, allowFrontTail: boolean): AnatomyLayout | 
   let regions = describeRegions(labels, W, H);
   if (!regions.length) return 'No regions were found.';
   if (regions.length > 64) return 'The drawing splits into too many pieces to label.';
-  let template = labelQuadruped(regions, contacts(labels, W, H, regions.length), allowFrontTail);
+  let template = labelQuadruped(regions, contacts(labels, W, H, regions.length), corrections?.view);
   // A neck as thick as the body hides the head from the constriction stage: look along the torso.
   if (![...template.assignments.values()].some((a) => a.role === 'head')) {
     const rootLabel = [...template.assignments.entries()].find(([, a]) => a.parent === null)?.[0];
@@ -122,7 +126,7 @@ function analyze(input: AnatomyInput, allowFrontTail: boolean): AnatomyLayout | 
       const split = cut ? refineRegions(cut, W, H) : null;
       if (split) {
         const candidate = describeRegions(split, W, H);
-        const retry = labelQuadruped(candidate, contacts(split, W, H, candidate.length), allowFrontTail);
+        const retry = labelQuadruped(candidate, contacts(split, W, H, candidate.length), corrections?.view);
         if ([...retry.assignments.values()].some((a) => a.role === 'head')) {
           labels = split; regions = candidate; template = retry;
           template.notes.push('The head was separated where the body narrows into the neck.');
@@ -130,12 +134,17 @@ function analyze(input: AnatomyInput, allowFrontTail: boolean): AnatomyLayout | 
       }
     }
   }
+  if (corrections) {
+    const corrected = corrections.relabel(template, labels, regions, W, H, scale);
+    if (corrected !== labels) { labels = corrected; regions = describeRegions(labels, W, H); }
+  }
   const { assignments, view, notes } = template;
   const root = [...assignments.entries()].find(([, a]) => a.parent === null)![0];
   const oldRegions = regions;
   const absorbed = new Int32Array(regions.length + 1);
   const adjacency = contacts(labels, W, H, regions.length), side = regions.length + 1;
   for (const r of regions) {
+    if (!r.area) continue;
     if (assignments.has(r.label)) { absorbed[r.label] = r.label; continue; }
     let best = 0, target = root;
     for (const [id] of assignments) if (adjacency[r.label * side + id] > best) {
@@ -143,9 +152,11 @@ function analyze(input: AnatomyInput, allowFrontTail: boolean): AnatomyLayout | 
     }
     absorbed[r.label] = target;
   }
-  if (regions.some(r => !assignments.has(r.label))) notes.push('Uncertain regions were retained in their adjacent recognised part.');
+  if (regions.some(r => r.area && !assignments.has(r.label))) notes.push('Uncertain regions were retained in their adjacent recognised part.');
   labels = labels.map(id => absorbed[id]);
   regions = describeRegions(labels, W, H);
+  const lookup = pointLabel(labels, W, H, scale);
+  corrections?.reparent(assignments, lookup);
   const parts: LayoutPart[] = [];
   const regionToPart = new Map<number, LayoutPart>();
   const cue: LayoutPart['cue'] = enclosed ? 'ink-enclosed' : regions.filter(r => r.area).length > 1 ? 'constriction' : 'whole';
@@ -200,23 +211,28 @@ function analyze(input: AnatomyInput, allowFrontTail: boolean): AnatomyLayout | 
   for (let i = 0; i < N; i++) debugLabels[i] = index[labels[i]];
   const labelGrid = { width: W, height: H, data: debugLabels };
   const contour = findContourEvidence(labelGrid, debugRegions, scale);
+  const manualDepth = corrections?.depth(regionToPart, lookup) ?? [];
+  const explicitSides = corrections && new Set([...corrections.explicitSides].map(label => regionToPart.get(label)?.id));
   // Rename sides in place so the original region sequence and texture labels stay stable.
-  const renamed = applyDepthSides(view, parts, contour);
+  const evidence = [...contour, ...manualDepth];
+  const renamed = applyDepthSides(view, parts, evidence, explicitSides);
   for (const r of debugRegions) if (r.partId) r.partId = renamed.get(r.partId) ?? r.partId;
-  const occlusion = resolveDepthOrder(parts.map(p => p.id), [...contour, ...anatomyDepthPriors(view, parts)]);
+  const occlusion = resolveDepthOrder(parts.map(p => p.id), [...evidence, ...anatomyDepthPriors(view, parts)]);
+  corrections?.pivots(regionToPart, lookup);
+  corrections?.setPartIds(regionToPart, absorbed);
   const full = parts.some(p => p.role === 'head') && parts.filter(p => p.role === 'leg').length >= 2 && view !== 'unknown';
   const unassigned = oldRegions.filter(r => !assignments.has(r.label)).reduce((s, r) => s + r.area, 0) / area;
-  const confidence = rootPart.role === 'body' ? 0.2 : Math.max(0.1, Math.min(full ? 0.95 : 0.45,
+  const estimated = rootPart.role === 'body' ? 0.2 : Math.max(0.1, Math.min(full ? 0.95 : 0.45,
     (enclosed ? 0.88 : 0.7) - unassigned * 0.7 - (view === 'unknown' ? 0.25 : 0)));
+  const confidence = corrections?.changedPartRoles && rootPart.role === 'torso' ? Math.max(ANATOMY_MIN_CONFIDENCE, estimated) : estimated;
   if (!full && !notes.length) notes.push('Only part of the quadruped structure could be recovered.');
   let boundaryInkPx = 0;
   for (let i = 0; i < N; i++) boundaryInkPx += boundary[i];
   return {
     family: 'quadruped', view, status: full ? 'full' : 'partial', confidence, parts,
     hiddenLegsLikely: (view === 'side-left' || view === 'side-right') && parts.filter(p => p.role === 'leg').length <= 2,
-    ...(template.usedFrontTailFallback ? { usedFrontTailFallback: true } : {}),
     boundaryInk: { width: W, height: H, scale, data: boundary },
-    debug: { labels: labelGrid, regions: debugRegions, decorations, boundaryInkPx, occlusion }, notes,
+    debug: { labels: labelGrid, regions: debugRegions, decorations, boundaryInkPx, occlusion, ...(corrections ? { overrides: corrections.reports } : {}) }, notes,
   };
 }
 

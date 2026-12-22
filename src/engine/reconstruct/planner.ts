@@ -2,6 +2,7 @@
 // Recognition (optional) -> category -> family -> ordered method chain -> first method that works.
 // Every fallback is recorded with its reason; a fallback never claims a capability it lacks.
 import { analyzeAnatomyDetailed, prepareAnatomyInput } from '../anatomy/analyze';
+import { correctionLine } from '../anatomy/overrides';
 import { buildAnatomy, eraseBoundaryInk, eraseOutlineInk, regionBackUV, smoothContactNormals, type AnatomyBuild } from '../anatomy/build';
 import type { AnatomyLayout } from '../anatomy/layout';
 import { compareSilhouette, projectPartSilhouette } from '../anatomy/validate';
@@ -88,25 +89,22 @@ const OUTLINE_ONLY_SHARE = 0.4;
 
 function prepareAnatomy(req: ReconstructRequest, r: ConversionResult, used: ConversionSettings, family: NonNullable<CategoryDefinition['anatomy']>): PreparedAnatomy | AnatomyOutcome {
   const input = prepareAnatomyInput({ drawing: req.drawing, assets: req.assets, settings: used }, family);
-  const { layout, reason } = analyzeAnatomyDetailed(input);
+  const { layout, reason, overrides } = analyzeAnatomyDetailed(input, { overrides: req.settings.anatomyOverrides });
+  if (!layout && overrides?.length) return { status: 'fallback', reason: `${reason ?? 'The drawing could not be divided into body parts.'} ${overrides.map(correctionLine).join(' ')}` };
   if (!layout) return { status: 'fallback', reason: reason ?? 'The drawing could not be divided into body parts.' };
   if (layout.confidence < ANATOMY_MIN_CONFIDENCE) {
     return { status: 'fallback', reason: `The body parts could not be told apart reliably (${Math.round(layout.confidence * 100)}%): ${layout.notes[0] ?? 'unclear structure'}` };
   }
   const original = { ...r.texture!, data: r.texture!.data.slice() };
-  // A newly recognized front-view tail changes the volumes, but should not
-  // turn its outline into a construction line the texture cleanup removes.
-  const textureLayout = layout.usedFrontTailFallback ? analyzeAnatomyDetailed(input, { allowFrontTail: false }).layout : layout;
-  if (!textureLayout || textureLayout.confidence < ANATOMY_MIN_CONFIDENCE) {
-    return { layout, original, clean: original, ink: new Uint8Array(original.width * original.height) };
-  }
-  const { labels: L, regions, decorations } = textureLayout.debug;
-  const field = textureField(textureLayout);
+  // Use the same seams for texture cleanup and volume building. Absorbing a
+  // recovered tail for cleanup hides its join and leaves the stroke as a mark.
+  const { labels: L, regions, decorations } = layout.debug;
+  const field = textureField(layout);
   const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
   // An outline the analysis closed (bridged strokes, wider gap closing) but conversion did not leaves an
   // unpainted interior that the texture filled by bleeding the nearest colour: the ink. Inside a part
   // that interior is paper. This is the drawing's own state, so it applies to the original too.
-  const empty = input?.empty, k = textureLayout.boundaryInk.scale;
+  const empty = input?.empty, k = layout.boundaryInk.scale;
   // Only in regions that are mostly unpainted (an outline drawing): a small unpainted crevice inside a
   // coloured region keeps the bled body colour, which is what the child painted around it.
   if (empty && empty.length === original.width * original.height) {
@@ -126,7 +124,7 @@ function prepareAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
   }
   const clean = { ...original, data: original.data.slice() };
   const backUVAt = regionBackUV(field, L, clean);
-  const rootLayout = textureLayout.parts.find((p) => p.parent === null) ?? textureLayout.parts[0];
+  const rootLayout = layout.parts.find((p) => p.parent === null) ?? layout.parts[0];
   const inkPx = measureOutlineInk(clean, paper, [rootLayout.rings[0]]);
   const ink = new Uint8Array(clean.width * clean.height);
   eraseBoundaryInk(clean, field, inkPx, L, decorations, backUVAt, ink);
@@ -242,6 +240,8 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
     ...structuredClone(layout.debug), silhouette, ink: { width: texture.width, height: texture.height, data: prepared.ink.slice() },
     originalTexture: { ...prepared.original, data: prepared.original.data.slice() },
   };
+  const corrections = layout.debug.overrides?.map(correctionLine) ?? [];
+  if (corrections.length) b.anatomy.inferred.push(...corrections);
   return { status: 'built', inferred: b.anatomy.inferred };
 }
 export type ReconstructionStyle = 'drawing' | 'standardized';
