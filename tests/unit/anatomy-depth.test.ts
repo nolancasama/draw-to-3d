@@ -183,6 +183,6 @@ describe('anatomical anchors', () => {
     expect(anatomy.orientation?.viewYawDeg).toBe(0);
     expect(Math.hypot(...anatomy.orientation!.forward)).toBeCloseTo(1);
     expect(anatomy.orientation!.forward[2]).toBeGreaterThan(0);
-    expect(debug.silhouette).toBeUndefined();
+    expect(debug.silhouette?.iou).toBeGreaterThan(0.9);
   });
 });

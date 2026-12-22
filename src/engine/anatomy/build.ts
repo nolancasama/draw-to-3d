@@ -208,7 +208,7 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     }
     // The fillet reads the parent's surface where this part's own depth placement put it. Ears stay
     // separate pointed volumes (their sink moves them off their drawn coordinates).
-    volume.contact.parentHalfAt = parent && lp.role !== 'ear' ? (x, y) => parent.volume.localHalfDepthAt(x, y) : null;
+    volume.contact.parentHalfAt = parent && lp.role !== 'ear' ? parent.volume.lensHalfDepthAt : null;
     volume.contact.dz = parent ? parent.z - e.z : 0;
     const representative = opts.texture ? volume.representativeUV(opts.texture) : null;
     const g = inflateMethod.build(shapeOf(method.resolution, j), { ...method, resolution: resolutionOf(method.resolution, j) }, {

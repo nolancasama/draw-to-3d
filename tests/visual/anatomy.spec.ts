@@ -1,45 +1,67 @@
 // Evidence capture of anatomical reconstruction for controller review (not a pixel-diff test):
 // each animal from several angles, the per-part, joint and exploded views, and the 2D segmentation overlay.
-import { test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { lab, openLab } from '../e2e/lab';
 
-const ITEMS = ['anatomy-outline-dog', 'anatomy-filled-cat', 'anatomy-front-cat', 'anatomy-decorated-dog', 'anatomy-oversized-head', 'anatomy-lined-cat', 'anatomy-lined-dog', 'qd-horse-1'];
 const VIEWS = ['iso', 'front', 'left', 'top'] as const;
+
+// The camera and display mode change synchronously. Capture after the viewport's next render.
+async function viewportFrame(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
 
 test('capture anatomy screenshots', async ({ page }) => {
   test.setTimeout(300_000);
   await openLab(page);
   const host = page.locator('#viewport-host');
-  for (const id of ITEMS) {
+  const ids: string[] = await page.evaluate(() => (window as any).__lab.galleryIds());
+  for (const id of ids.filter((id) => id.startsWith('anatomy-') || id === 'qd-horse-1')) {
     await lab.loadGallery(page, id);
-    await lab.settle(page);
+    await expect(page.getByTestId('anatomy-depth-order'), `HARNESS_PRECONDITION_FAILED: ${id} depth order`).toHaveText(/\S/);
+    const iou = page.getByTestId('anatomy-silhouette-iou');
+    await expect(iou, `HARNESS_PRECONDITION_FAILED: ${id} silhouette comparison`).toHaveText(/\d/);
     await page.getByTestId('mode-texture').click();
     for (const v of VIEWS) {
       await page.getByTestId(`view-${v}`).click();
-      await page.waitForTimeout(350);
+      await viewportFrame(page);
       await host.screenshot({ path: `test-results/evidence/anatomy-${id}-${v}.png` });
     }
     await page.getByTestId('view-iso').click();
     for (const m of ['parts', 'volumes', 'joints', 'exploded'] as const) {
       await page.getByTestId(`mode-${m}`).click();
-      await page.waitForTimeout(350);
+      await viewportFrame(page);
       await host.screenshot({ path: `test-results/evidence/anatomy-${id}-${m}.png` });
     }
     await page.getByTestId('mode-texture').click();
-    await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.anatomy = true; l.state.emit('overlays'); });
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: `test-results/evidence/anatomy-${id}-overlay.png` });
-    await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.anatomy = false; l.state.overlays.volumes = true; l.state.emit('overlays'); });
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: `test-results/evidence/anatomy-${id}-hidden-contours.png` });
-    await page.evaluate(() => { const l = (window as any).__lab; l.state.overlays.volumes = false; l.state.emit('overlays'); });
+    await page.getByTestId('tab-debug').click();
+    for (const [overlay, tag] of [['anatomy', 'overlay'], ['volumes', 'hidden-contours'], ['depthOrder', 'depth'], ['silhouette', 'silhouette']]) {
+      const checkbox = page.getByTestId(`ov-${overlay}`);
+      await checkbox.check();
+      await viewportFrame(page);
+      await page.screenshot({ path: `test-results/evidence/anatomy-${id}-${tag}.png` });
+      await checkbox.uncheck();
+    }
     // One frame of each pose (the preview animates; a frame shows the joints staying attached).
     for (const p of ['head', 'tail', 'legs', 'ears'] as const) {
       await page.getByTestId(`pose-${p}`).click();
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(400); // timed-mechanic: sample a posed frame of the continuous animation.
       await host.screenshot({ path: `test-results/evidence/anatomy-${id}-pose-${p}.png` });
     }
     await page.getByTestId('pose-rest').click();
+
+    await page.getByRole('tab', { name: 'Settings' }).click();
+    const inflation = page.getByTestId('setting-anatomy-poissonInflation');
+    await expect(inflation, `HARNESS_PRECONDITION_FAILED: ${id} inflation slider`).toBeVisible();
+    await inflation.press('End');
+    await expect(inflation, `HARNESS_PRECONDITION_FAILED: ${id} full inflation selected`).toHaveValue('100');
+    await lab.settle(page);
+    await expect(iou, `HARNESS_PRECONDITION_FAILED: ${id} inflated anatomy`).toHaveText(/\d/);
+    await page.getByTestId('mode-solid').click();
+    for (const v of ['front', 'left', 'iso', 'back'] as const) {
+      await page.getByTestId(`view-${v}`).click();
+      await viewportFrame(page);
+      await host.screenshot({ path: `test-results/evidence/anatomy-${id}-poisson-${v}.png` });
+    }
   }
 });
 

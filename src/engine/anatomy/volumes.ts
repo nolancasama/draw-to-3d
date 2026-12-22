@@ -5,6 +5,7 @@ import { labelComponents, squaredDistance } from '../pipeline/mask';
 import type { AnatomyControls, AnatomyRole, RasterImage } from '../types';
 import { DEFAULT_ANATOMY_CONTROLS } from '../settings';
 import type { AnatomyLayout, LayoutPart } from './layout';
+import { solvePoisson } from './poisson';
 import { ROLE_DEPTH } from './thickness';
 
 /**
@@ -76,6 +77,8 @@ export interface PartVolume {
   contact: { parentHalfAt: ((x: number, y: number) => number) | null; dz: number };
   heightAt: (x: number, y: number, distance: number) => number;
   localHalfDepthAt: (x: number, y: number) => number;
+  /** The lens and geometric fillet, sampled independently of the experimental profile. */
+  lensHalfDepthAt: (x: number, y: number) => number;
   /** Parent skin influence; exactly zero outside the local joint collar. */
   collarWeightAt: (x: number, y: number) => number;
   isDrawnAt: (x: number, y: number) => boolean;
@@ -413,6 +416,11 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     const d2 = squaredDistance(exposedBackground, W, H);
     openDist = Float32Array.from(d2, Math.sqrt);
   }
+  const inflation = controls.poissonInflation ?? 0;
+  // Keep zero flux where a cut still meets a neighbour. A completed cap can round off at
+  // its hidden perimeter; only the remaining cuts on the original drawn region stay open.
+  const openBoundary = inflation > 0 && (part.parent || cuts.length) ? parent.map((v, i) => v | neighbour[i]) : undefined;
+  const poisson = inflation > 0 ? solvePoisson(mask, W, H, dist, radius, openBoundary, mode === 'completed' ? drawn : undefined) : null;
   const k = ROLE_DEPTH[part.role] ?? 0.8;
   // An ear is its own closed volume, tapered from a thick root to a thin rounded tip, rather than a
   // uniformly thin sheet: its depth follows the distance from the pivot along the ear's axis.
@@ -428,9 +436,7 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     }
     earRoot = P.ear * Math.min(EAR_ROOT_DEPTH * rootHalf, EAR_MAX_INSCRIBED_SHARE * inscribedRadius, EAR_MAX_LENGTH_SHARE * earLength);
   }
-  /** Rounded cross-section height (analysis px) at distance d from the edge, local radius r. */
-  const profile = (xDoc: number, yDoc: number, d: number, r: number): number => {
-    const lens = Math.sqrt(Math.max(0, 2 * r * d - d * d));
+  const roleHeight = (xDoc: number, yDoc: number, lens: number, r: number): number => {
     if (!earRoot) return k * lens;
     const along = ((xDoc - part.pivot[0]) * part.axis[0] + (yDoc - part.pivot[1]) * part.axis[1]) / scale;
     const t = Math.max(0, Math.min(1, along / earLength));
@@ -439,6 +445,8 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     const depth = Math.min(earRoot * (1 - (1 - EAR_TIP) * t) * buried, 0.9 * r);
     return depth * lens / r;
   };
+  /** Rounded cross-section height (analysis px) at distance d from the edge, local radius r. */
+  const profile = (x: number, y: number, d: number, r: number) => roleHeight(x, y, Math.sqrt(Math.max(0, 2 * r * d - d * d)), r);
   const coords = (x: number, y: number): [number, number] => [x / scale - crop.x, y / scale - crop.y];
   const cell = (x: number, y: number) => {
     const [ax, ay] = coords(x, y), xx = Math.floor(ax), yy = Math.floor(ay);
@@ -468,6 +476,17 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     return (union = u);
   };
   const filletDistance = fillet && parentD2 ? Float32Array.from(parentD2, Math.sqrt) : null;
+  const inflatedProfile = (x: number, y: number, ax: number, ay: number, d: number, r: number): number => {
+    const h = profile(x, y, d, r);
+    if (!poisson) return h;
+    // Leave the lens in the fillet zone, then ease into Poisson through one more fillet radius.
+    const t = filletDistance ? Math.max(0, Math.min(1, sample(filletDistance, W, H, ax, ay) / fillet - 1)) : 1;
+    if (!t) return h;
+    // On a disc, f = (R² - r²)/4. Multiply sqrt(f) by 2 to match the circular lens.
+    const lens = 2 * Math.sqrt(sample(poisson, W, H, ax, ay));
+    const target = roleHeight(x, y, earRoot ? Math.min(r, lens) : lens, r);
+    return h + inflation * t * t * (3 - 2 * t) * (target - h);
+  };
   const filletWeightAt = (ax: number, ay: number): number => {
     if (!filletDistance) return 0;
     const t = Math.max(0, Math.min(1, 1 - sample(filletDistance, W, H, ax, ay) / fillet));
@@ -477,13 +496,13 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   if (filletDistance) for (let i = 0; i < N; i++) if (mask[i] && !parent[i] && filletDistance[i] < fillet) zones[i] = 4;
   let parentOverlapPx = 0;
   for (let i = 0; i < N; i++) if (mask[i] && parent[i]) parentOverlapPx++;
-  const height = (x: number, y: number, dDoc: number): number => {
+  const height = (x: number, y: number, dDoc: number, lensOnly = false): number => {
     const [ax, ay] = coords(x, y);
     let d = dDoc / scale;
     if (openDist && parentDistance && sample(parentDistance, W, H, ax, ay) <= blendRadius) d = Math.max(d, sample(openDist, W, H, ax, ay));
     const r = Math.max(sample(radius, W, H, ax, ay), 0.5);
     d = Math.min(r, d);
-    const h = profile(x, y, d, r) * scale * metersPerPixel;
+    const h = (lensOnly || !poisson ? profile(x, y, d, r) : inflatedProfile(x, y, ax, ay, d, r)) * scale * metersPerPixel;
     if (!contact.parentHalfAt || !fillet) return h;
     // Fillet: the blurred union of this surface and the parent's fills only the concave crease where
     // they meet (blurring lowers every convex dome, so nothing else rises). Where it lies above this
@@ -518,8 +537,10 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
   for (let i = 0; i < N; i++) if (mask[i]) {
     const r = Math.max(radius[i], 0.5), parentD = parentDistance?.[i] ?? Infinity;
     const d = Math.min(r, openDist && parentD <= blendRadius ? Math.max(dist[i], openDist[i]) : dist[i]);
-    const px = (i % W + crop.x + 0.5) * scale, py = (Math.floor(i / W) + crop.y + 0.5) * scale;
-    halfDepth = Math.max(halfDepth, profile(px, py, d, r) * scale * metersPerPixel);
+    const ax = i % W + 0.5, ay = Math.floor(i / W) + 0.5;
+    const px = (ax + crop.x) * scale, py = (ay + crop.y) * scale;
+    const h = poisson ? inflatedProfile(px, py, ax, ay, d, r) : profile(px, py, d, r);
+    halfDepth = Math.max(halfDepth, h * scale * metersPerPixel);
   }
   const representativeUV = (texture: RasterImage): [number, number] | null => {
     const bins = new Map<number, { count: number; x: number; y: number; depth: number }>();
@@ -570,13 +591,15 @@ export function buildPartVolume(layout: AnatomyLayout, part: LayoutPart, metersP
     if (n < 0) return null;
     return [((n % W + crop.x + 0.5) * scale) / texture.width, ((Math.floor(n / W) + crop.y + 0.5) * scale) / texture.height];
   };
+  const localHalfDepth = (x: number, y: number, lensOnly = false) => {
+    const i = cell(x, y);
+    if (i < 0 || !mask[i]) return 0;
+    const [ax, ay] = coords(x, y);
+    return height(x, y, sample(dist, W, H, ax, ay) * scale, lensOnly);
+  };
   return {
     rings, mode, inferred, hiddenUVAt, crop: { ...crop, scale, mask, drawn, dist, radius }, inscribedRadius, blendRadius, halfDepth, zones, filletRadius: fillet, parentOverlapPx, contact,
-    heightAt: height, localHalfDepthAt: (x, y) => {
-      const i = cell(x, y);
-      if (i < 0 || !mask[i]) return 0;
-      const [ax, ay] = coords(x, y);
-      return height(x, y, sample(dist, W, H, ax, ay) * scale);
-    }, collarWeightAt, isDrawnAt, representativeUV,
+    heightAt: height, localHalfDepthAt: localHalfDepth, lensHalfDepthAt: (x, y) => localHalfDepth(x, y, true),
+    collarWeightAt, isDrawnAt, representativeUV,
   };
 }

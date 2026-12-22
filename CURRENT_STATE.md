@@ -18,6 +18,8 @@
   ink removal and head attachment"). Not integrated into Magic Stationery.
 - Anatomy v8 slice 1 adds occlusion depth order, anatomical anchors, rump
   rooting for tails, and a Depth order lab overlay (DESIGN_DECISIONS 2026-12-22).
+- Anatomy v8 slice 2 adds experimental Poisson inflation and drawing-view
+  silhouette comparison. Every part role defaults to the local-radius lens.
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -43,7 +45,8 @@ blocked in this execution environment).
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
   `src/engine/types.ts`, contract version 8 (v8 slice 1: depth order, side,
-  anchors and orientation; v7: head controls headBlend /
+  anchors and orientation; v8 slice 2: `poissonInflation` and
+  `AnatomyDebug.silhouette`; v7: head controls headBlend /
   headForward / headOverlap and `AnatomyDebug.attachments`; v6:
   `ConversionSettings.anatomy` controls and their debug data; v5: independent
   volumes, debug contours and collars; the four-influence skin remains
@@ -82,7 +85,9 @@ blocked in this execution environment).
     is evaluated against the parent solid in `joints.ts` and `anchors.ts`.
     `thickness.ts` retains role proportions and texture cleanup lookups only.
   - Debug anatomy includes completed/extended outlines with inferred-point
-    flags and joint blend radii. Rig parts expose blend radii in metres.
+    flags, joint blend radii and the mesh-to-label silhouette IoU and error
+    map. Rig parts expose blend radii in metres. The `poisson.ts` solver
+    runs on a part's final mask when the experimental control is above zero.
   - Texture: join lines are found at texture resolution by colour near the
     seams (`eraseBoundaryInk`) and the outer outline is recoloured
     (`eraseOutlineInk`); both fill from the same part's clean pixels, never
@@ -123,24 +128,46 @@ blocked in this execution environment).
     joints" (inferred segments dashed, blend radii in yellow);
   - "Ink" (red removed, green kept, yellow ambiguous), "Volume zones"
     and "Missing silhouette" overlays, and an "Original texture" 3D toggle;
-  - an Anatomy section in Settings: nine 0–100 % sliders (the six controls
-    plus head joint blending, head forward offset, head-body overlap), Reset,
+  - an Anatomy section in Settings with ten 0–100 % sliders including
+    "Poisson inflation (experimental)", Reset,
     and the 250 ms debounced convert. A "Head attachment" overlay (overlap,
     fillet radius, pivot, offset) and a head displacement arrow in Joints. The planner's stage cache makes ink and shading
     changes take about 20 ms;
   - The Depth order overlay shows ranks, evidence, removed relations, and
     drawn and anatomical pivots. The Reconstruction panel includes Orientation
-    and Depth order alongside the existing anatomy facts.
+    and Depth order alongside the existing anatomy facts. "Silhouette match"
+    shows missing pixels in red and extra pixels in blue, with IoU and counts
+    in the Reconstruction panel.
 - `src/engine/profile/` and its Godot port: unchanged.
 - `src/recognition/`: unchanged (the bundled Quick, Draw! CNN).
 - Tools:
   - `npm run anatomy:probe` and `npm run anatomy:build-probe`: tsc to
     CommonJS, run with plain Node, so they also work in sandboxed workers where
     vitest cannot start.
+  - `npm run anatomy:compare` writes paired measurements and Lambert-shaded
+    contact sheets to `.tmp/anatomy-compare/`. `npm run ink:probe -- --shade`
+    uses the same shading for images while retaining the texture-based ink counts.
   - `tests/fixtures/quickdraw-animals*.json`: 43 held-out real drawings,
     labelled body / face / fragment.
 
 ## Tests
+
+Slice 2 on Nolan's MacBook (`Nolans-MacBook.local`, arm64, Node v26.13.0)
+passed 283 engine tests, typecheck and the production build. The anatomy
+build probe built 24 of 59 drawings with zero open parts. A lined-cat ink
+probe at 11,000 triangles reported identical dark-ink results
+with and without geometry shading. `anatomy-poisson.test.ts` covers the
+analytic disc, open cuts, byte equality at zero and texture and mesh validity
+at full Poisson. It checks the projection on a lined cat and on the same mesh
+shifted away from the drawing.
+
+The comparison built 24 of 59 drawings at both settings and wrote 24 shaded
+contact sheets. Whole-drawing IoU averaged 0.9796 at zero and 0.9801 at full
+Poisson. The warm debug rebuild added a median of 15.0 ms per drawing (max
+36.8 ms). Median added volume build time per part was 2.86 ms for heads,
+7.86 ms for torsos, 0.45 ms for legs, 0.59 ms for tails, 0.29 ms for ears and
+0.23 ms for muzzles. The per-role decision and shape results are in
+DESIGN_DECISIONS. Browser evidence capture is ready for the controller.
 
 `tests/unit/anatomy-depth.test.ts` covers mirrored leg pairs, two near legs
 under a closed body oval, contradictions, front and side tail anchors, exact
@@ -189,8 +216,9 @@ ink maps matched byte for byte, and successful conversions met their budgets.
   pairs use the existing positional slot assignment. The overlay shows a
   representative junction for each merged contour relation. Tail pivots stay
   at the drawn join if the proposed rump placement loses the joint collar.
-- Poisson inflation and mesh-projection comparison are reserved for later
-  increments.
+- Experimental Poisson uses a capped solve. Large or irregular masks can end
+  at the cap, and inferred depth still depends on the silhouette and joint priors.
+  The silhouette comparison measures only agreement in the drawing view.
 - Real drawings: 13 of 24 held-out whole animals build anatomically. The rest
   fall back honestly. Causes:
   - outlines still open after bridging;
@@ -236,6 +264,10 @@ ink maps matched byte for byte, and successful conversions met their budgets.
   recognition top-1 accuracy of 78%, and a main bundle of about 620 kB.
 
 ## Next steps
+Review the slice 2 Depth order, Silhouette match and full-Poisson screenshots
+in the controller's browser run. Manual part, depth-order and attachment
+corrections remain the next contract increment.
+
 1. Measure animal reconstruction on a real N100 Chromebook. If it is slow,
    optimise the per-part fields and `joints.ts` collar queries (both run
    per part / per vertex), and the second rasterization for bridging.

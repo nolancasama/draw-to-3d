@@ -1117,3 +1117,60 @@ Emscripten; read at HEAD on 2026-12-22):
   centroid must be at least 44% of the torso width off centre, with lateral
   protrusion of at least 4 analysis pixels, 35% of tail width, and 8% of torso
   width. Texture cleanup uses the previous segmentation in that case.
+
+**Slice 2 implementation and default decision.**
+
+- The experimental slider linearly blends the local-radius lens with a
+  grid-based Poisson profile on each completed or extended part mask. Matrix-free
+  conjugate gradient uses a distance-field warm start, a relative residual
+  tolerance of 0.001, and a 256-iteration cap. On a disc the analytic solution
+  is `(R² − r²)/4`, so `2√f` matches the lens before applying the existing
+  role depth multiplier. Zero, including when the control is absent, skips
+  the solve.
+- Exposed grid edges have zero Dirichlet values. A remaining cut into an
+  adjoining region has zero flux. Completed cap perimeters can round off inside
+  the adjoining part. A wholly buried connected component retains its distance
+  warm start because it has no fixed boundary. At the iteration cap the
+  solver uses its last iterate. Ears keep their depth cap and axial taper. The
+  base profile in the fillet zone stays on the lens, with a smooth transition
+  outside the zone and the existing lens-based union. Parent depth changes
+  can still affect child placement. In particular, sunk ears can move in the
+  drawing plane. The experiment keeps separate meshes and the existing collars.
+- With debug enabled, the assembled meshes are projected in the drawing frame
+  before rest-pose recentering. Triangle coverage at analysis pixel centres
+  is compared with all nonzero region labels. The lab shows intersection over
+  union and counts within the grid, with missing pixels in red and extra
+  pixels in blue. This diagnostic does not apply corrections or measure
+  off-axis fidelity.
+- `npm run anatomy:compare` produced 24 paired builds from 59 drawings,
+  including all 10 anatomy gallery fixtures, the gallery horse and 13
+  held-out bodies. Both builds of each successful pair stayed in budget, with
+  equal triangle counts, identical texture and ink bytes, and 186/186 closed
+  manifold anatomical meshes at each setting. The other 35 drawings did not
+  build anatomically at either setting. Mean drawing IoU was 0.9796 → 0.9801
+  with a worst change of −0.0054. Lined cat IoU was 0.9850 → 0.9866 and lined
+  dog IoU stayed at 0.9997. The report and 24 four-view shaded contact sheets
+  are written to `.tmp/anatomy-compare/`.
+
+The table compares lens → Poisson. Role IoU counts completed overlap outside
+each role's labels as extra. Rim error is the mean absolute error from the
+circular-lens ratio of 0.436 at 10% of the inradius. Half-depth is sampled on
+the final cropped mask before placement and contact fillets. Added part time
+is the median paired cost of building the isolated volume on Nolan's MacBook.
+
+| Role | IoU | Rim error | Mean half-depth (mm) | Added ms per part | Decision |
+|---|---:|---:|---:|---:|---|
+| Head | 0.9376 → 0.9376 | 0.058 → 0.017 | 40 → 47 | 2.86 | Keep lens. Better rim score, equal IoU and higher build cost. |
+| Torso | 0.9344 → 0.9344 | 0.052 → 0.011 | 40 → 52 | 7.86 | Keep lens. Better rim score, equal IoU, deeper torso and the largest timing penalty. |
+| Leg | 0.6357 → 0.6357 | 0.043 → 0.070 | 13 → 27 | 0.45 | Keep lens. Roundness worsened and average depth doubled. |
+| Tail | 0.6693 → 0.6693 | 0.085 → 0.062 | 13 → 27 | 0.59 | Keep lens. Better rim score with roughly double the depth and equal IoU. |
+| Ear | 0.3953 → 0.4134 | 0.049 → 0.190 | 8 → 8 | 0.29 | Keep lens. Placement improved IoU while the visible rim got fuller. |
+| Muzzle | 0.4363 → 0.4363 | 0.069 → 0.039 | 11 → 34 | 0.23 | Keep lens. Better rim score with triple the average depth and equal IoU. |
+
+No neck volumes occurred in the comparison, so the neck also keeps the lens.
+The default stays at 0 for all roles. On Nolan's MacBook
+(`Nolans-MacBook.local`, Node v26.13.0, CPU reported as Apple A18 Pro), full
+Poisson added a median 15.0 ms per warmed debug reconstruction with analysis
+and texture cached, with a maximum of 36.8 ms. Summing isolated volume times
+per drawing gave a median increase of 14.0 ms and a maximum of 30.2 ms.
+Chromebook timings are pending.

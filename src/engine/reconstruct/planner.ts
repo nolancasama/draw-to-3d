@@ -4,6 +4,7 @@
 import { analyzeAnatomyDetailed, prepareAnatomyInput } from '../anatomy/analyze';
 import { buildAnatomy, eraseBoundaryInk, eraseOutlineInk, regionBackUV, smoothContactNormals, type AnatomyBuild } from '../anatomy/build';
 import type { AnatomyLayout } from '../anatomy/layout';
+import { compareSilhouette, projectPartSilhouette } from '../anatomy/validate';
 import { measureOutlineInk } from '../methods/shared';
 import { ANATOMY_FAMILIES_IMPLEMENTED, ANATOMY_MIN_CONFIDENCE } from '../anatomy/layout';
 import { textureField } from '../anatomy/thickness';
@@ -187,6 +188,14 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
     return { ...p, anatomyId: b.anatomy.parts[0].id, skin: { joints: new Uint16Array(weights.length), weights } };
   });
   const all = [...b.parts, ...extras];
+  // The parts still share the input drawing's frame here, before the final rest-pose recentering.
+  const labels = layout.debug.labels, scale = layout.boundaryInk.scale;
+  const { frame, dx, dy } = at;
+  const silhouette = req.debug && r.diagnostics.stages ? compareSilhouette(projectPartSilhouette(all, labels, {
+    originX: (frame.originX + dx / frame.metersPerPixel) / scale,
+    originY: (frame.originY - dy / frame.metersPerPixel) / scale,
+    pixelsPerMeter: 1 / (frame.metersPerPixel * scale),
+  }), labels) : undefined;
   // Placement convention for the assembled animal (independent volumes, offset in depth): lowest
   // point on y = 0, centred in x and in z. The rig moves with the meshes.
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -230,7 +239,7 @@ function attemptAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
   r.diagnostics.messages.push(...b.notes, { severity: 'info', code: 'ANATOMY_BUILT',
     message: `Built as ${drawn.length} separate closed anatomical volumes (${drawn.join(', ')}) with local flare collars${hidden ? `, plus ${hidden} hidden ${hidden === 1 ? 'leg' : 'legs'}` : ''}. Overlapping joints are excluded from aggregate volume and mass.` });
   if (req.debug && r.diagnostics.stages) r.diagnostics.stages.anatomy = {
-    ...structuredClone(layout.debug), ink: { width: texture.width, height: texture.height, data: prepared.ink.slice() },
+    ...structuredClone(layout.debug), silhouette, ink: { width: texture.width, height: texture.height, data: prepared.ink.slice() },
     originalTexture: { ...prepared.original, data: prepared.original.data.slice() },
   };
   return { status: 'built', inferred: b.anatomy.inferred };

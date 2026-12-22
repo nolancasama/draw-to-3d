@@ -46,6 +46,7 @@ function sections(state: LabState): Section[] {
         control('headBlend', 'Head joint blending', 'Head to body only (replaces Joint blending there). 0 = two round volumes pressed together with a crease; 100 = a stronger local fillet. Never a collar.'),
         control('headForward', 'Head forward offset', 'Front views: how far the head sits in front of the body, as a share of the safe range (it never floats). Side views: no effect, since forward is along the drawing there.'),
         control('headOverlap', 'Head-body overlap', 'How far head and body continue into each other behind the join, and how deeply a forward head stays pressed in.'),
+        control('poissonInflation', 'Poisson inflation (experimental)', 'Higher values blend towards Monster Mash-style inflation for a smoother depth profile across each part.'),
       ],
     },
     {

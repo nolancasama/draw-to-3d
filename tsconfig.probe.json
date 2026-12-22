@@ -17,6 +17,7 @@
   "include": [
     "tools/anatomy-probe.ts",
     "tools/anatomy-build-probe.ts",
+    "tools/anatomy-compare.ts",
     "tools/ink-budget-probe.ts"
   ]
 }

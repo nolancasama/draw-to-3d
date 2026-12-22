@@ -351,7 +351,7 @@ export class Editor {
     c.drawImage(tmp, x * scale, y * scale, grid.width * scale, grid.height * scale);
   }
 
-  /** Anatomy debug maps: ink classes, volume zones and missing silhouette. */
+  /** Draw the anatomy diagnostics stored as pixel grids. */
   private drawAnatomyMaps(c: CanvasRenderingContext2D, an: AnatomyDebug, maskScale: number): void {
     const ov = this.state.overlays;
     if (ov.zones) for (const v of an.volumes ?? []) {
@@ -360,6 +360,7 @@ export class Editor {
     if (ov.missing && an.missing) this.paintGrid(c, an.missing, { 1: [230, 0, 200, 190] }, maskScale);
     // The ink map is on the texture grid: the result texture spans the document.
     if (ov.inkClasses && an.ink) this.paintGrid(c, an.ink, { 1: [230, 20, 20, 235], 2: [255, 120, 120, 170], 3: [0, 190, 60, 235], 4: [255, 215, 0, 235] }, this.state.doc.width / an.ink.width);
+    if (ov.silhouette && an.silhouette) this.paintGrid(c, an.silhouette, { 1: [235, 30, 45, 215], 2: [20, 100, 255, 215] }, maskScale);
   }
 
   private drawDebug(c: CanvasRenderingContext2D): void {
@@ -457,7 +458,7 @@ export class Editor {
         c.fillStyle = '#ff6d00'; c.fillRect(jn.pivot[0] - 2.5, jn.pivot[1] - 2.5, 5, 5);
       }
     }
-    if (an && (ov.inkClasses || ov.zones || ov.missing)) this.drawAnatomyMaps(c, an, st.maskScale);
+    if (an && (ov.inkClasses || ov.zones || ov.missing || ov.silhouette)) this.drawAnatomyMaps(c, an, st.maskScale);
     if (ov.attachment && an) {
       // Head attachment: where head and body continue into each other (each one's hidden completion
       // behind the other), the pivot, the fillet radius, and the forward (depth) offset as text.

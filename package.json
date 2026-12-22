@@ -21,6 +21,7 @@
     "test:godot": "node tools/test-godot.mjs",
     "anatomy:probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-probe",
     "anatomy:build-probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-build-probe",
+    "anatomy:compare": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs anatomy-compare",
     "ink:probe": "tsc -p tsconfig.probe.json && node tools/probe-run.cjs ink-budget-probe"
   },
   "dependencies": {
