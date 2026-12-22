@@ -20,6 +20,11 @@
   rooting for tails, and a Depth order lab overlay (DESIGN_DECISIONS 2026-12-22).
 - Anatomy v8 slice 2 adds experimental Poisson inflation and drawing-view
   silhouette comparison. Every part role defaults to the local-radius lens.
+- Anatomy v9 (2026-12-22): hand corrections. `ConversionSettings.anatomyOverrides`
+  names parts by a point and corrects role, side, depth order, parent, pivot
+  and view before building; the lab's Debug tab has a Corrections panel
+  (click a part while Body parts or Depth order is shown). Also ground-truth
+  labels and an accuracy measurement (`npm run anatomy:accuracy`).
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -149,8 +154,31 @@ blocked in this execution environment).
     uses the same shading for images while retaining the texture-based ink counts.
   - `tests/fixtures/quickdraw-animals*.json`: 43 held-out real drawings,
     labelled body / face / fragment.
+  - `tests/fixtures/anatomy-truth.json`: the correct reading (role, side,
+    parent, anchor, view, clear depth pairs) of 12 gallery fixtures and the 24
+    held-out bodies. `npm run anatomy:truth-sheet` draws the labels for review
+    (`.tmp/anatomy-truth/`); `npm run anatomy:accuracy` scores the engine
+    against them (`.tmp/anatomy-accuracy/`). Gallery labels follow the fixture
+    geometry; held-out labels were drafted by Codex from the images and
+    spot-checked by Claude (3 of 24 at full size).
 
 ## Tests
+
+v9 (2026-12-22, Nolan's MacBook, Apple A18 Pro): 297 engine tests, typecheck,
+build; `npm run e2e` 33/33 and `npm run e2e:visual` 4/4 on hardware ANGLE Metal.
+`anatomy-overrides.test.ts` covers every correction kind, reporting, the cache
+and byte identity without corrections; the e2e corrections test was shown to
+fail when corrections are not passed to the analysis. `anatomy-accuracy.test.ts`
+holds the gallery at its measured floors (shown to fail above them).
+
+Accuracy (`npm run anatomy:accuracy`, depth scored from stated relations):
+
+| | Build | Role | Side | Parent | Anchor | Depth | View |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Gallery (12) | 12/12 | 75/78 | 34/34 | 75/78 | 74/78 | 6/9 | 12/12 |
+| Held-out bodies (24) | 13/24 | 53/144 | 2/5 | 60/142 | 53/142 | 2/11 | 12/23 |
+| Held-out, built only | 13/13 | 53/81 | 2/5 | 60/80 | 53/80 | 2/9 | 12/13 |
+
 
 Slice 2 on Nolan's MacBook (`Nolans-MacBook.local`, arm64, Node v26.13.0)
 passed 283 engine tests, typecheck and the production build. The anatomy
@@ -264,9 +292,10 @@ ink maps matched byte for byte, and successful conversions met their budgets.
   recognition top-1 accuracy of 78%, and a main bundle of about 620 kB.
 
 ## Next steps
-Review the slice 2 Depth order, Silhouette match and full-Poisson screenshots
-in the controller's browser run. Manual part, depth-order and attachment
-corrections remain the next contract increment.
+Hand corrections and the accuracy measurement landed (v9). Main gaps the
+measurement shows: held-out depth order (2/11: most pairs have no stated
+relation, or the engine lacks the part, e.g. front-view muzzles and horse
+necks/tails), and held-out roles on built drawings (53/81).
 
 1. Measure animal reconstruction on a real N100 Chromebook. If it is slow,
    optimise the per-part fields and `joints.ts` collar queries (both run
@@ -283,6 +312,13 @@ corrections remain the next contract increment.
 
 ## Codex / delegated work
 None in flight.
+- v9 (2026-12-22): both Codex orders (corrections 'anatomy-v9-corrections',
+  ground truth on branch anatomy-truth) stopped PARTIAL on a usage limit
+  (saved record: resets 2:05 PM local, 2026-12-22). Claude reviewed and
+  finished both directly, as the user instructed ("do yourself if codex runs
+  out"): wired corrections into the planner, explicit sides and override
+  evidence in depth.ts, pivot corrections in build.ts, the e2e test,
+  relation-based depth scoring and the regression floors. Merged to main.
 - Independent volumes (2026-12-20): Codex chain 1f3d9fbc built the engine
   slice and stopped PARTIAL on a usage limit (saved record, until 07:26Z
   2026-12-20). Claude reviewed and accepted it, fixed completion, placement,

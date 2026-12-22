@@ -1199,3 +1199,33 @@ side. It confirmed the rump-rooted tail in renders (clean geometry). It also
 showed visible join ink at the tail root (0.29% / 0.69% at yaw 0 / 35, against
 0.00% for the front cat): a texture classification bug, fixed with this
 increment.
+
+**Implementation notes (v9).**
+- Corrections are resolved on the analysis grid (`anatomy/overrides.ts`) after
+  template labelling and before region absorption. Re-labelled parts get
+  fresh ids (leg front/back from the forward direction). `role: 'none'`
+  merges the region into the neighbour with the longest shared edge. A hand
+  torso can lift a whole-body fallback to at least the build threshold.
+- A hand side is never swapped by contour evidence. A depth correction is an
+  `override` relation (confidence 1). It decides near/far for a pair exactly
+  as confident contour evidence does, and cycle removal never drops it
+  (contradicting corrections are refused when entered, not resolved later).
+- A hand pivot is used only when it lies inside the part's or its parent's
+  volume. A joint outside the body would swing the part loose. Otherwise
+  the drawn pivot is kept and the correction is reported as not applied.
+- The stage cache already keys the prepared analysis on the whole request
+  except the anatomy sliders, so corrections invalidate analysis, texture
+  and build. Absent or empty corrections are byte-identical to none.
+- Ink root cause (front-view side tail): texture cleanup re-ran the analysis
+  without the front-view tail rule, so the tail was absorbed into the torso
+  and its join stroke was classed as a kept mark. Cleanup now uses the same
+  layout as the volumes. Visible ink went from 0.29% / 0.69% to 0.00%. No
+  other fixture's ink changed (the lined cat's 0.47–0.58% is its stripes,
+  identical before).
+
+**Accuracy measurement.** Ground truth describes the correct reading, never
+the engine's. The depth score uses the engine's stated relations, followed
+transitively. Ranks are not used: unrelated parts are ordered by id, which
+would score them by the alphabet. A side-view parent and its own near leg or
+ear are not scored, because the body hides the joint while the part as a whole
+is on the viewer's side, so neither order is wrong.
