@@ -1,7 +1,7 @@
 // AnatomyLayout: the frozen seam between 2D anatomical analysis (analyze.ts) and 3D part
 // building (build.ts). Everything here is in document px (y down), before any world transform.
 // Analysis decides WHAT the parts are and where they join; building decides their volume.
-import type { AnatomyDebug, AnatomyFamily, AnatomyRole, AnatomyView } from '../types';
+import type { AnatomyDebug, AnatomyFamily, AnatomyPart, AnatomyRole, AnatomyView } from '../types';
 
 /** One 2D part found in the drawing. */
 export interface LayoutPart {
@@ -32,6 +32,8 @@ export interface LayoutPart {
   /** 0..1 */
   confidence: number;
   cue: AnatomyDebug['regions'][number]['cue'];
+  /** Viewer-relative side inferred from contour evidence or the template's slot assignment. */
+  side?: AnatomyPart['side'];
 }
 
 export interface AnatomyLayout {
@@ -45,6 +47,8 @@ export interface AnatomyLayout {
    * legs are hidden. Building may then add far legs (source 'inferred'); never for a front view.
    */
   hiddenLegsLikely: boolean;
+  /** The centred front-view tail rule claimed a region the texture cleanup used to absorb. */
+  usedFrontTailFallback?: boolean;
   /** Analysis-resolution mask pixels of ink that formed part boundaries (texture removes them). */
   boundaryInk: { width: number; height: number; scale: number; data: Uint8Array };
   debug: AnatomyDebug;

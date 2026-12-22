@@ -1080,3 +1080,40 @@ Emscripten; read at HEAD on 2026-12-22):
 - Bird, fish and insect templates (the engine reports them unavailable).
 - Chromebook (N100 / 500e Gen 4) measurement: no device here. Figures are
   reported for the machine they were measured on.
+
+**Slice 1 implementation.**
+
+- Region boundaries walk the existing analysis label grid, which already
+  assigns enclosed outline ink to its adjacent regions. At a three-arm grid
+  junction, sample each arm at distances of 3–12 analysis pixels and weight
+  the displacement by squared distance. The straightest pair must span at
+  least 150° and lead the next pair by at least 20°. Its common region is the
+  occluder. Confidence uses Monster Mash's exponential weighting of the
+  angular deviation from 180°, with a 37° scale to allow for grid stair steps.
+  Repeated cues within 4 analysis pixels for the
+  same directed pair are coalesced. Distinct cues combine by probabilistic OR.
+- View priors have confidence 0.35. A side assignment requires relative
+  evidence of at least 0.65 with a 0.15 lead over its reverse. A direct pair
+  junction can supply that evidence, as can a crossing of the parent's outline
+  by one limb paired with the parent's contour cutting off the other. Ambiguous
+  pairs keep their original slot order. This lets two legs hanging from the
+  same closed body outline both remain on the near side in their respective
+  slots, even when the occlusion graph puts their visible outlines behind it.
+- Probabilistic Floyd–Warshall closure detects reciprocal reachability. Cut
+  the weakest direct edge participating in a cycle, repeat, and sort nearest
+  first with part ID as the tie-break. This replaces Monster Mash's max-flow
+  min-cut. The order records visibility and the template supplies ancestry.
+- Front tails use the torso centre, 55% of the torso half-depth behind its
+  midplane. On a side view, the rump sits at the rear outline 37% down the
+  torso, with a depth of 20% of the half-depth behind the midplane when the
+  torso occludes the tail at confidence 0.65 or above. A drawn join more than
+  a quarter of the torso width from this rear position also triggers a rump
+  estimate. The Z offset eases out by smoothstep along the existing tail
+  centreline. The build accepts the root when the warped tail still presses
+  into the parent and supports a mixed collar under the joint displacement
+  bound. Otherwise it keeps the visible pivot and records the reason.
+- For a front view, tail recovery can use a small non-hanging region protruding
+  beyond the torso when the existing template finds no tail. The region's
+  centroid must be at least 44% of the torso width off centre, with lateral
+  protrusion of at least 4 analysis pixels, 35% of tail width, and 8% of torso
+  width. Texture cleanup uses the previous segmentation in that case.

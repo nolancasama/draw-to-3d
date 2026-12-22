@@ -16,6 +16,8 @@
   independent ink removal, paper for open-outline interiors, and three head
   attachment controls (contract v7, DESIGN_DECISIONS "Resolution-independent
   ink removal and head attachment"). Not integrated into Magic Stationery.
+- Anatomy v8 slice 1 adds occlusion depth order, anatomical anchors, rump
+  rooting for tails, and a Depth order lab overlay (DESIGN_DECISIONS 2026-12-22).
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -40,7 +42,8 @@ blocked in this execution environment).
 
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
-  `src/engine/types.ts`, contract version 7 (v7: head controls headBlend /
+  `src/engine/types.ts`, contract version 8 (v8 slice 1: depth order, side,
+  anchors and orientation; v7: head controls headBlend /
   headForward / headOverlap and `AnatomyDebug.attachments`; v6:
   `ConversionSettings.anatomy` controls and their debug data; v5: independent
   volumes, debug contours and collars; the four-influence skin remains
@@ -71,8 +74,12 @@ blocked in this execution environment).
     blurred union with the parent's surface, without widening the outline.
     skin collars carry own/parent weights; the rest follows its own bone.
     Ears are tapered closed volumes; side-view ears stand apart in depth and
-    are sunk into the curved head. Near/far placement uses rigid mesh offsets. Hidden far legs use
-    the same part builder. `joints.ts` bounds collar movement at rig limits.
+    are sunk into the curved head. `depth.ts` infers depth order from contour
+    junctions and view priors. Relative evidence can choose the sides of
+    paired legs and ears before their rigid depth offsets. Hidden far legs use
+    the same part builder. Rump-rooted tails use a Z-only shear along the
+    centreline and keep their drawn projection. The collar displacement bound
+    is evaluated against the parent solid in `joints.ts` and `anchors.ts`.
     `thickness.ts` retains role proportions and texture cleanup lookups only.
   - Debug anatomy includes completed/extended outlines with inferred-point
     flags and joint blend radii. Rig parts expose blend radii in metres.
@@ -121,8 +128,9 @@ blocked in this execution environment).
     and the 250 ms debounced convert. A "Head attachment" overlay (overlap,
     fillet radius, pivot, offset) and a head displacement arrow in Joints. The planner's stage cache makes ink and shading
     changes take about 20 ms;
-  - Anatomy, Triangles, Time, Body parts and Part thickness rows in the
-    Reconstruction panel.
+  - The Depth order overlay shows ranks, evidence, removed relations, and
+    drawn and anatomical pivots. The Reconstruction panel includes Orientation
+    and Depth order alongside the existing anatomy facts.
 - `src/engine/profile/` and its Godot port: unchanged.
 - `src/recognition/`: unchanged (the bundled Quick, Draw! CNN).
 - Tools:
@@ -132,7 +140,20 @@ blocked in this execution environment).
   - `tests/fixtures/quickdraw-animals*.json`: 43 held-out real drawings,
     labelled body / face / fragment.
 
-## Tests (2026-12-20, NolanPC)
+## Tests
+
+`tests/unit/anatomy-depth.test.ts` covers mirrored leg pairs, two near legs
+under a closed body oval, contradictions, front and side tail anchors, exact
+tail projection, and the rig and debug payloads.
+
+Slice 1 verification on the MacBook passed 277 engine tests, typecheck, and
+the production build. The analysis probe reproduced the 13/24 held-out body
+score, with zero faces assigned legs. The build probe built 24 of 59 drawings
+anatomically and reported zero open parts. A comparison with `cb2728a`
+covered 152 gallery and held-out fixtures. All 151 available textures and 24
+ink maps matched byte for byte, and successful conversions met their budgets.
+
+### Prior verification (2026-12-20, NolanPC)
 - `npm run test:engine`: 270 unit tests pass (from PowerShell). Among them:
   - `anatomy-attachment.test.ts`: texture and ink map identical at 5k, 11k,
     30k and 80k, all anatomical; the rendered dark share agrees within 0.4
@@ -164,6 +185,12 @@ blocked in this execution environment).
   reviewed by eye; there is no pixel diff.
 
 ## Known issues / limits
+- Depth cues need a distinct junction in the segmented drawing. Ambiguous limb
+  pairs use the existing positional slot assignment. The overlay shows a
+  representative junction for each merged contour relation. Tail pivots stay
+  at the drawn join if the proposed rump placement loses the joint collar.
+- Poisson inflation and mesh-projection comparison are reserved for later
+  increments.
 - Real drawings: 13 of 24 held-out whole animals build anatomically. The rest
   fall back honestly. Causes:
   - outlines still open after bridging;

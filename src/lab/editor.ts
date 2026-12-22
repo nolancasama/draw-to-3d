@@ -3,6 +3,7 @@
 import { applyOp, compositeOver, createRaster, renderLayer, type AnatomyDebug, type DrawOp, type Point, type RasterImage, type RGBA } from '../engine';
 import { History, rgbaToHex, type LabState } from './state';
 import { PART_COLORS } from './partColors';
+import { drawDepthOverlay } from './depthOverlay';
 
 let opSeq = 0;
 const newId = () => `op-${Date.now().toString(36)}-${(opSeq++).toString(36)}`;
@@ -13,6 +14,7 @@ export class Editor {
   private overlay: HTMLCanvasElement;
   private dctx: CanvasRenderingContext2D;
   private octx: CanvasRenderingContext2D;
+  private zoom = 1;
   private layerCache = new Map<string, RasterImage>();
   private composite: RasterImage | null = null;
   private drag: { start: Point; points: Point[]; shift: boolean } | null = null;
@@ -66,6 +68,10 @@ export class Editor {
     const stack = this.display.parentElement as HTMLElement;
     stack.style.width = `${Math.floor(width * s)}px`;
     stack.style.height = `${Math.floor(height * s)}px`;
+    if (this.zoom !== s) {
+      this.zoom = s;
+      if (this.state.overlays.depthOrder) this.drawOverlay();
+    }
   }
 
   private layerRaster(id: string): RasterImage {
@@ -482,5 +488,6 @@ export class Editor {
         for (let i = 0; i < k.points.length; i += 2) c.fillRect(k.points[i] - 1.5, k.points[i + 1] - 1.5, 3, 3);
       }
     }
+    if (ov.depthOrder && an) drawDepthOverlay(c, an, st.maskScale, this.zoom);
   }
 }

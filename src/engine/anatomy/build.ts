@@ -8,13 +8,15 @@ import { worldX, worldY } from '../methods/shared';
 import type { WorldFrame } from '../methods/types';
 import { anatomyControls, defaultMethodSettings } from '../settings';
 import type {
-  AnatomyControls, AnatomyInfo, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
+  AnatomyAnchor, AnatomyControls, AnatomyInfo, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
   JointConstraint, MeshPart, RasterImage, Vec3,
 } from '../types';
 import type { AnatomyLayout, LayoutPart } from './layout';
+import { anatomyDepthPriors, CONTOUR_CONFIDENCE_THRESHOLD, sideOf, resolveDepthOrder } from './depth';
 import type { ThicknessField } from './thickness';
 import { buildPartVolume, volumeParameters, type PartVolume } from './volumes';
 import { createJointSurface } from './joints';
+import { collarParentWeight, rumpAnchor, tryTailShear } from './anchors';
 
 export const LIMB_DEPTH_SHARE = 0.5;
 /**
@@ -39,6 +41,7 @@ const OUTLINE_TOLERANCE = 0.05;
  */
 const ANATOMY_ESTIMATE_SCALE = 0.7;
 const MAX_INFLUENCES = 4;
+const RUMP_JOIN_DISTANCE_SHARE = 0.25;
 
 export function jointFor(role: AnatomyRole, front: boolean): JointConstraint {
   switch (role) {
@@ -52,6 +55,8 @@ export function jointFor(role: AnatomyRole, front: boolean): JointConstraint {
 }
 export interface AnatomyBuildOptions {
   inferHiddenLegs: boolean;
+  /** Build the drawn-tail baseline for projected-geometry comparisons. */
+  inferTailRoot?: boolean;
   frame: WorldFrame;
   dx: number;
   dy: number;
@@ -70,6 +75,18 @@ export interface AnatomyBuild {
 function restRotation(ax: number, ay: number): [number, number, number, number] {
   const a = Math.atan2(-ax, ay) / 2;
   return [0, 0, Math.sin(a), Math.cos(a)];
+}
+
+function anchorFor(part: LayoutPart): AnatomyAnchor {
+  switch (part.role) {
+    case 'torso': return 'root';
+    case 'leg': return part.id.startsWith('leg-back-') ? 'hip' : 'shoulder';
+    case 'tail': return 'rump';
+    case 'neck': case 'head': return 'neck-base';
+    case 'ear': return 'head-top';
+    case 'muzzle': return 'face';
+    default: return 'other';
+  }
 }
 
 export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings, opts: AnatomyBuildOptions): AnatomyBuild | string {
@@ -92,13 +109,22 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     entries.push({ lp, source: 'drawn', volume, z: 0 });
   }
   const inferred: string[] = [];
-  if (opts.inferHiddenLegs && layout.hiddenLegsLikely && !front && !order.some((p) => p.role === 'leg' && /-far$/.test(p.id))) {
-    for (const e of [...entries]) if (e.lp.role === 'leg' && /-near$/.test(e.lp.id))
-      entries.push({ lp: { ...e.lp, id: e.lp.id.replace(/-near$/, '-far') }, source: 'inferred', volume: e.volume, z: 0 });
+  if (opts.inferHiddenLegs && layout.hiddenLegsLikely && !front && !order.some((p) => p.role === 'leg' && sideOf(p) === 'far')) {
+    for (const e of [...entries]) if (e.lp.role === 'leg' && sideOf(e.lp) === 'near')
+      entries.push({ lp: { ...e.lp, id: e.lp.id.replace(/-near$/, '-far'), side: 'far' }, source: 'inferred', volume: e.volume, z: 0 });
     const n = entries.length - order.length;
     if (n) inferred.push(`The far-side legs were not drawn; ${n} were added behind the drawn legs, as mirror copies.`);
   }
   const index = new Map(entries.map((e, i) => [e.lp.id, i]));
+  const drawnIds = new Set(order.map((p) => p.id));
+  const drawnDepth = layout.debug.occlusion ?? resolveDepthOrder([...drawnIds], anatomyDepthPriors(layout.view, order));
+  const occlusion = resolveDepthOrder([...index.keys()], [
+    ...drawnDepth.relations.filter((e) => drawnIds.has(e.front) && drawnIds.has(e.back)),
+    ...anatomyDepthPriors(layout.view, entries.map((e) => e.lp)).filter((e) => !drawnIds.has(e.front) || !drawnIds.has(e.back)),
+  ]);
+  occlusion.removed.unshift(...drawnDepth.removed);
+  const depthRanks = new Map(occlusion.order.map((id, rank) => [id, rank]));
+  const rump = rumpAnchor(root, layout.view, entries[0].volume.halfDepth);
   const meshes: MeshPart[] = [], rig: AnatomyPart[] = [], collision: CollisionShape[] = [], notes: Diagnostic[] = [];
   const surfaces = new Map<number, ReturnType<typeof createJointSurface>>();
   const base = defaultMethodSettings('inflate') as InflateSettings;
@@ -135,10 +161,11 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     sum + inflateMethod.estimateTriangles(shapeOf(resolution, j), { ...method, resolution: resolutionOf(resolution, j) }), 0);
   const budget = 0.95 * settings.limits.maxTriangles;
   if (opts.resolution === undefined) while (method.resolution > ANATOMY_MIN_RESOLUTION && estimateAt(method.resolution) > budget) method.resolution--;
-  if (opts.debug) { layout.debug.volumes = []; layout.debug.joints = []; layout.debug.attachments = []; }
+  if (opts.debug) { layout.debug.volumes = []; layout.debug.joints = []; layout.debug.attachments = []; layout.debug.anchors = []; }
   let triangles = 0;
   for (let j = 0; j < entries.length; j++) {
     const e = entries[j], { lp, volume } = e;
+    const side = sideOf(lp), anchor = anchorFor(lp);
     const parentIndex = lp.parent ? index.get(lp.parent) : undefined;
     const parent = parentIndex === undefined ? undefined : entries[parentIndex];
     e.z = parent?.z ?? 0;
@@ -158,14 +185,14 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
           partId: lp.id, parentId: parent.lp.id, treatment: volume.filletRadius > 0 ? 'blended' : 'pressed', pivot: [lp.pivot[0], lp.pivot[1]],
           forwardM: a.forwardM, forwardDir: [0, 0, 1], filletRadiusPx: volume.filletRadius * scale, overlapPx: volume.parentOverlapPx, minPenetrationM: a.minPenetrationM,
         });
-      } else if (!front && lp.role === 'ear' && /-(near|far)$/.test(lp.id)) {
+      } else if (!front && lp.role === 'ear' && (side === 'near' || side === 'far')) {
         // Side-view ears stand apart on the head's round top, not on its thin outline: read the head's
         // depth a little inside the root, and set each ear well out towards its own side.
         const inward = parent.volume.inscribedRadius * scale * 0.4;
         const inner = parent.volume.localHalfDepthAt(lp.pivot[0] - lp.axis[0] * inward, lp.pivot[1] - lp.axis[1] * inward);
         const half = Math.max(parentHalf, inner);
         const offset = Math.max(0, Math.min(half - volume.halfDepth, 0.45 * P.overlapDepth * half));
-        e.z += /-far$/.test(lp.id) ? -offset : offset;
+        e.z += side === 'far' ? -offset : offset;
         // Out at that depth the round head has already curved down: sink the ear along its axis until
         // its root is inside the head, so it stands embedded instead of on a ridge above the surface.
         // Part overlap sets how deep: half the ear's depth inside at the default, its whole depth at most.
@@ -173,10 +200,10 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
         for (sink = 0; sink < maxSink; sink += scale * 0.5)
           if (parent.volume.localHalfDepthAt(lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink) >= need) break;
         sink = Math.min(sink, maxSink);
-      } else if (lp.role === 'leg' && (front || /-(near|far)$/.test(lp.id))) {
+      } else if (lp.role === 'leg' && (front || side === 'near' || side === 'far')) {
         const room = Math.max(0, parentHalf - volume.halfDepth * 0.6);
         const offset = Math.min(room, LIMB_DEPTH_SHARE * P.overlapDepth * parentHalf);
-        e.z += /-far$/.test(lp.id) ? -offset : offset;
+        e.z += side === 'far' ? -offset : offset;
       }
     }
     // The fillet reads the parent's surface where this part's own depth placement put it. Ears stay
@@ -196,7 +223,9 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     // Far over budget: stop early; slightly over: finish, then rebuild coarser below.
     if (triangles > 3 * settings.limits.maxTriangles) return `The anatomical parts exceed the ${settings.limits.maxTriangles} triangle limit.`;
     const joints = new Uint16Array(g.positions.length / 3 * MAX_INFLUENCES), weights = new Float32Array(joints.length);
-    const pivot = world(lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink, e.z);
+    let anchorPivot: [number, number] = [lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink];
+    let pivot = world(...anchorPivot, e.z);
+    let inferredRoot = false;
     const joint = parent ? jointFor(lp.role, front) : { kind: 'fixed' as const };
     const blend = parent ? volume.blendRadius * scale * mpp : 0;
     const maxAngle = joint.kind === 'ball' ? joint.swingDeg + joint.twistDeg :
@@ -206,23 +235,31 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       surface = surfaces.get(parentIndex);
       if (!surface) { surface = createJointSurface(meshes[parentIndex]); surfaces.set(parentIndex, surface); }
     }
+    const drawnCoords = (i: number): [number, number] => [
+      (g.positions[i] + dx) / mpp + frame.originX + lp.axis[0] * sink,
+      frame.originY - (g.positions[i + 1] + dy) / mpp + lp.axis[1] * sink,
+    ];
+    if (lp.role === 'tail' && parent?.lp === root && surface && opts.inferTailRoot !== false) {
+      const occluded = occlusion.relations.some((r) => r.front === root.id && r.back === lp.id
+        && r.evidence === 'contour' && r.confidence >= CONTOUR_CONFIDENCE_THRESHOLD);
+      const remote = rump.forwardX !== 0 && Math.abs(lp.pivot[0] - rump.point[0]) > rump.width * RUMP_JOIN_DISTANCE_SHARE;
+      if (front || occluded || remote) {
+        const rootDepth = parent.z + (front || occluded ? rump.depth : 0);
+        const candidate = world(...rump.point, rootDepth);
+        inferredRoot = tryTailShear(g, lp.centerline, pivot, candidate, world, (i) => volume.collarWeightAt(...drawnCoords(i)), surface, blend, maxAngle);
+        if (inferredRoot) {
+          anchorPivot = rump.point;
+          pivot = candidate;
+          inferred.push('The tail is rooted at the rump; its depth eases back to the drawn depth along the tail.');
+        } else inferred.push('The tail keeps its drawn pivot because the rump placement would lose the attached collar at the joint limits.');
+      }
+    }
     for (let v = 0; v < g.positions.length / 3; v++) {
       // The part's own drawing coordinates (before the sink shift) for its collar lookup.
-      const x = (g.positions[v * 3] + dx) / mpp + frame.originX + lp.axis[0] * sink;
-      const y = frame.originY - (g.positions[v * 3 + 1] + dy) / mpp + lp.axis[1] * sink;
-      let parentWeight = parent ? volume.collarWeightAt(x, y) : 0;
+      let parentWeight = parent ? volume.collarWeightAt(...drawnCoords(v * 3)) : 0;
       if (parentWeight > 0 && surface && maxAngle > 0) {
         const point: Vec3 = [g.positions[v * 3], g.positions[v * 3 + 1], g.positions[v * 3 + 2]];
-        const distance = surface(point, blend);
-        if (!Number.isFinite(distance)) parentWeight = 0;
-        else {
-          // Distance to a solid is 1-Lipschitz. Bound the own-bone displacement at every
-          // published joint limit so this collar stays within its blend radius of the parent.
-          const lever = Math.hypot(point[0] - pivot[0], point[1] - pivot[1], point[2] - pivot[2]);
-          const travel = 2 * lever * Math.sin(Math.min(180, maxAngle) * Math.PI / 360);
-          const ownLimit = travel > 1e-9 ? Math.max(0, (blend - distance) * 0.99 / travel) : 1;
-          parentWeight = Math.max(parentWeight, 1 - Math.min(1, ownLimit));
-        }
+        parentWeight = collarParentWeight(parentWeight, point, pivot, surface(point, blend), blend, maxAngle);
       }
       joints[v * 4] = j; weights[v * 4] = 1 - parentWeight;
       if (parentWeight > 0) { joints[v * 4 + 1] = parentIndex!; weights[v * 4 + 1] = parentWeight; }
@@ -244,17 +281,18 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     rig.push({
       id: lp.id, role: lp.role, meshPartId: id, parent: lp.parent,
       pivot,
-      attach: parent ? world(lp.pivot[0] - lp.axis[0] * sink, lp.pivot[1] - lp.axis[1] * sink, parent.z) : null,
+      attach: inferredRoot ? pivot : parent ? world(...anchorPivot, parent.z) : null,
       rotation: restRotation(lp.axis[0], -lp.axis[1]), length: length * mpp,
       joint, source: e.source,
       method: 'inflate', confidence: lp.confidence * (e.source === 'inferred' ? 0.8 : 1),
-      blendRadius: blend,
+      blendRadius: blend, side, anchor, depthRank: depthRanks.get(lp.id), inferredRoot,
     });
     if (opts.debug) {
       const c = volume.crop;
       layout.debug.volumes!.push({ partId: lp.id, mode: volume.mode, ring: Float32Array.from(volume.rings[0]), inferred: volume.inferred.slice(),
         zones: { x: c.x, y: c.y, width: c.width, height: c.height, scale: c.scale, data: volume.zones.slice() }, halfDepthM: volume.halfDepth });
-      if (lp.parent) layout.debug.joints!.push({ partId: lp.id, parentId: lp.parent, pivot: [...lp.pivot], blendRadiusPx: volume.blendRadius * scale });
+      if (lp.parent) layout.debug.joints!.push({ partId: lp.id, parentId: lp.parent, pivot: inferredRoot ? anchorPivot : [...lp.pivot], blendRadiusPx: volume.blendRadius * scale });
+      layout.debug.anchors!.push({ partId: lp.id, anchor, drawnPivot: [...lp.pivot], pivot: [...anchorPivot] });
     }
   }
   if (opts.debug && triangles <= settings.limits.maxTriangles) layout.debug.missing = missingSilhouette(layout, entries.filter((e) => e.source === 'drawn').map((e) => e.volume));
@@ -265,9 +303,24 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   }
   inferred.push('Each part has its own round depth from its drawn width; hidden contours and local joint collars are inferred.');
   if (order.some((p) => p.role === 'leg')) inferred.push('Legs are placed within their parent volume with rigid near/far depth offsets.');
+  if (opts.debug) layout.debug.occlusion = occlusion;
+  const head = rig.find((p) => p.role === 'head');
+  const tail = rig.find((p) => p.role === 'tail');
+  const rumpWorld = tail?.inferredRoot ? tail.pivot : world(...rump.point, front ? rump.depth : 0);
+  const hb = head && meshes[index.get(head.id)!].properties.bounds;
+  const forward: Vec3 = hb && head ? [
+    (hb.min[0] + hb.max[0]) / 2 - rumpWorld[0], (hb.min[1] + hb.max[1]) / 2 - rumpWorld[1],
+    head.pivot[2] - rumpWorld[2],
+  ] : [rump.forwardX, 0, 0];
+  const length = Math.hypot(...forward);
+  const orientation: NonNullable<AnatomyInfo['orientation']> = {
+    forward: length > 0 ? [forward[0] / length, forward[1] / length, forward[2] / length] : [0, 0, 1],
+    viewYawDeg: 90 * rump.forwardX, confidence: head && layout.view !== 'unknown' ? layout.confidence : Math.min(0.25, layout.confidence),
+  };
   return {
     parts: meshes, collision, notes, triangles,
-    anatomy: { family: layout.family, view: layout.view, status: layout.status, confidence: layout.confidence, parts: rig, inferred },
+    anatomy: { family: layout.family, view: layout.view, status: layout.status, confidence: layout.confidence,
+      parts: rig, inferred, orientation, depthOrder: occlusion.order },
   };
 }
 

@@ -92,17 +92,24 @@ function prepareAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
   if (layout.confidence < ANATOMY_MIN_CONFIDENCE) {
     return { status: 'fallback', reason: `The body parts could not be told apart reliably (${Math.round(layout.confidence * 100)}%): ${layout.notes[0] ?? 'unclear structure'}` };
   }
-  const field = textureField(layout);
   const original = { ...r.texture!, data: r.texture!.data.slice() };
+  // A newly recognized front-view tail changes the volumes, but should not
+  // turn its outline into a construction line the texture cleanup removes.
+  const textureLayout = layout.usedFrontTailFallback ? analyzeAnatomyDetailed(input, { allowFrontTail: false }).layout : layout;
+  if (!textureLayout || textureLayout.confidence < ANATOMY_MIN_CONFIDENCE) {
+    return { layout, original, clean: original, ink: new Uint8Array(original.width * original.height) };
+  }
+  const { labels: L, regions, decorations } = textureLayout.debug;
+  const field = textureField(textureLayout);
   const paper: RGBA = Array.isArray((req.drawing as DrawingDocument).layers) ? (req.drawing as DrawingDocument).paper : [255, 255, 255, 255];
   // An outline the analysis closed (bridged strokes, wider gap closing) but conversion did not leaves an
   // unpainted interior that the texture filled by bleeding the nearest colour: the ink. Inside a part
   // that interior is paper. This is the drawing's own state, so it applies to the original too.
-  const empty = input?.empty, L = layout.debug.labels, k = layout.boundaryInk.scale;
+  const empty = input?.empty, k = textureLayout.boundaryInk.scale;
   // Only in regions that are mostly unpainted (an outline drawing): a small unpainted crevice inside a
   // coloured region keeps the bled body colour, which is what the child painted around it.
   if (empty && empty.length === original.width * original.height) {
-    const W = original.width, d = original.data, R = layout.debug.regions.length + 1;
+    const W = original.width, d = original.data, R = regions.length + 1;
     const labelAt = (i: number) => {
       const x = Math.floor((i % W) / k), y = Math.floor(Math.floor(i / W) / k);
       return x < L.width && y < L.height ? L.data[y * L.width + x] : 0;
@@ -117,12 +124,12 @@ function prepareAnatomy(req: ReconstructRequest, r: ConversionResult, used: Conv
     }
   }
   const clean = { ...original, data: original.data.slice() };
-  const backUVAt = regionBackUV(field, layout.debug.labels, clean);
-  const rootLayout = layout.parts.find((p) => p.parent === null) ?? layout.parts[0];
+  const backUVAt = regionBackUV(field, L, clean);
+  const rootLayout = textureLayout.parts.find((p) => p.parent === null) ?? textureLayout.parts[0];
   const inkPx = measureOutlineInk(clean, paper, [rootLayout.rings[0]]);
   const ink = new Uint8Array(clean.width * clean.height);
-  eraseBoundaryInk(clean, field, inkPx, layout.debug.labels, layout.debug.decorations, backUVAt, ink);
-  eraseOutlineInk(clean, field, inkPx, layout.debug.labels, layout.debug.decorations, backUVAt, ink);
+  eraseBoundaryInk(clean, field, inkPx, L, decorations, backUVAt, ink);
+  eraseOutlineInk(clean, field, inkPx, L, decorations, backUVAt, ink);
   return { layout, original, clean, ink };
 }
 

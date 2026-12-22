@@ -1,6 +1,7 @@
 import type { ConversionResult, Measured, PhysicalProperties, Vec3 } from '../engine';
 import type { ViewportStats } from './viewport';
 import type { LabState } from './state';
+import { DEPTH_OVERLAY_COLORS } from './depthOverlay';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const m = (v: number) => (Math.abs(v) >= 1 ? `${v.toFixed(3)} m` : `${(v * 100).toFixed(1)} cm`);
@@ -39,6 +40,7 @@ export function renderResults(host: HTMLElement, state: LabState): void {
   const rc = r.reconstruction;
   if (rc) {
     const src: Record<string, string> = { manual: 'chosen by hand', external: 'object chosen', recognized: 'recognised', unrecognized: 'not recognised' };
+    const orientation = r.anatomy?.orientation, depthOrder = r.anatomy?.depthOrder;
     const rows: [string, string][] = [
       ['Object', rc.categoryName ? `${esc(rc.categoryName)} (${src[rc.source]}${rc.source === 'recognized' && rc.confidence !== null ? `, ${Math.round(rc.confidence * 100)}%` : ''})` : esc(src[rc.source])],
       ['Method', d.messages.some(m => m.code === 'MULTIPART_RECONSTRUCTION') ? 'Multipart reconstruction' : rc.requestedMethod === rc.usedMethod ? esc(rc.usedMethod) : `${esc(rc.usedMethod)} <span class="fail">(wanted ${esc(rc.requestedMethod)})</span>`],
@@ -48,6 +50,8 @@ export function renderResults(host: HTMLElement, state: LabState): void {
       ['Triangles', `<span data-testid="recon-triangles">${d.stats.triangles.toLocaleString()}</span> (limit ${state.settings.limits.maxTriangles.toLocaleString()})`],
       ['Time', `<span data-testid="recon-ms">${d.totalMs.toFixed(0)}</span> ms`],
       ...(r.anatomy ? [['Body parts', `<span data-testid="recon-parts">${r.anatomy.parts.length}</span>`] as [string, string]] : []),
+      ...(orientation ? [['Orientation', `<span data-testid="anatomy-orientation">Yaw ${orientation.viewYawDeg > 0 ? '+' : ''}${orientation.viewYawDeg}° · ${Math.round(orientation.confidence * 100)}% sure<br>Forward (${orientation.forward.map((v) => v.toFixed(2)).join(', ')})</span>`] as [string, string]] : []),
+      ...(depthOrder?.length ? [['Depth order', `<span data-testid="anatomy-depth-order" title="Nearest first">${depthOrder.map((id, i) => `${i} ${esc(id)}`).join(' → ')}</span>`] as [string, string]] : []),
       ...(r.anatomy && d.stages?.anatomy?.volumes?.length ? [['Part thickness', `<span data-testid="part-depths">${d.stages.anatomy.volumes
         .map((v) => `${esc(v.partId)} ${v.halfDepthM !== undefined ? (2 * v.halfDepthM * 1000).toFixed(0) + ' mm' : '?'}`).join(', ')}</span>`] as [string, string]] : []),
       ['Collision', esc(summarizeCollision(r))],
@@ -122,6 +126,8 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
       <label class="check"><input type="checkbox" data-ov="inkClasses" data-testid="ov-inkClasses"> Ink: <span style="color:#d01010">removed lines</span>, <span style="color:#00a040">kept marks</span>, <span style="color:#b89600">unsure</span></label><br>
       <label class="check"><input type="checkbox" data-ov="zones" data-testid="ov-zones"> Volume zones: <span style="color:#286eff">hidden completion</span>, <span style="color:#e07a00">buried overlap</span>, <span style="color:#9640dc">joint fillet</span></label><br>
       <label class="check"><input type="checkbox" data-ov="attachment" data-testid="ov-attachment"> Head attachment: <span style="color:#00a0b0">head–body overlap</span>, pivot, forward offset</label><br>
+      <label class="check"><input type="checkbox" data-ov="depthOrder" data-testid="ov-depthOrder"> Depth order</label>
+      <p class="note">0 = nearest. <span style="color:${DEPTH_OVERLAY_COLORS.contour}">Contour</span> and <span style="color:${DEPTH_OVERLAY_COLORS.anatomy}">anatomy</span> arrows run front to back. Dashed arrows were removed.</p>
       <label class="check"><input type="checkbox" data-ov="missing" data-testid="ov-missing"> Missing silhouette (magenta)</label>
     </div>
     <div class="section"><div class="section-head"><h4>Show in 3D</h4></div>

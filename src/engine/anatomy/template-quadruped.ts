@@ -2,7 +2,7 @@ import type { AnatomyRole, AnatomyView } from '../types';
 import type { Region } from './regions';
 
 export interface Assignment { id: string; role: AnatomyRole; parent: number | null }
-export interface TemplateResult { assignments: Map<number, Assignment>; view: AnatomyView; notes: string[] }
+export interface TemplateResult { assignments: Map<number, Assignment>; view: AnatomyView; notes: string[]; usedFrontTailFallback?: boolean }
 
 /** Contact length in pixel edges, indexed by region label. */
 export function contacts(labels: Int32Array, W: number, H: number, count: number): Uint32Array {
@@ -17,7 +17,7 @@ export function contacts(labels: Int32Array, W: number, H: number, count: number
 }
 
 /** Labels drawn regions; never fits, stretches, or manufactures template geometry. */
-export function labelQuadruped(regions: Region[], contact: Uint32Array): TemplateResult {
+export function labelQuadruped(regions: Region[], contact: Uint32Array, allowFrontTail = true): TemplateResult {
   const assignments = new Map<number, Assignment>(), notes: string[] = [];
   const side = regions.length + 1;
   const attached = (a: Region, b: Region) => contact[a.label * side + b.label] > 0;
@@ -102,11 +102,16 @@ export function labelQuadruped(regions: Region[], contact: Uint32Array): Templat
     const muzzle = extras.filter(r => !assignments.has(r.label) && r.area < head!.area * 0.45
       && (r.x - head!.x) * direction > w(head!) * 0.25).sort((a, b) => b.area - a.area)[0];
     if (muzzle && view !== 'front') assignments.set(muzzle.label, { id: 'muzzle', role: 'muzzle', parent: head.label });
-    // A tail sticks out of the back end; anything hanging below the belly is not one.
-    const tail = regions.filter(r => !assignments.has(r.label) && attached(torso, r) && !hanging(r)
-      && (r.x - torso.x) * (head!.x - torso.x) < 0 && r.area < torso.area * 0.5)
-      .sort((a, b) => b.area - a.area)[0];
+    // A side-view tail sticks out of the back end. For a centred front view, look
+    // for a clear protrusion outside either side of the torso instead.
+    const tailCandidates = regions.filter(r => !assignments.has(r.label) && attached(torso, r) && !hanging(r)
+      && r.area < torso.area * 0.5).sort((a, b) => b.area - a.area);
+    const sideTail = tailCandidates.find(r => (r.x - torso.x) * (head!.x - torso.x) < 0);
+    const frontTail = !sideTail && allowFrontTail && view === 'front' ? tailCandidates.find(r => Math.abs(r.x - torso.x) > w(torso) * 0.44
+      && Math.max(torso.minX - r.minX, r.maxX - torso.maxX) >= Math.max(4, w(r) * 0.35, w(torso) * 0.08)) : undefined;
+    const tail = sideTail ?? frontTail;
     if (tail) assignments.set(tail.label, { id: 'tail', role: 'tail', parent: torso.label });
+    if (frontTail) return { assignments, view, notes, usedFrontTailFallback: true };
   }
   return { assignments, view, notes };
 }

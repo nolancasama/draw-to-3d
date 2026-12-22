@@ -27,6 +27,9 @@ src/
     gallery/              debug test drawings as DrawingDocuments (code, not PNGs)
     worker/               worker entry + ConversionClient (latest-wins, timeout, terminate)
     reconstruct/          category registry (data) + planner: category -> family -> method chain
+    anatomy/              quadruped region analysis and independent skinned volumes
+      depth.ts            T-junction evidence, anatomical sides and acyclic depth order
+      anchors.ts          rump placement, depth shear and collar displacement bound
   recognition/            vendored Quick, Draw! CNN (magic-stationery) + SketchRecognizer; optional, main thread
   adapters/
     three/                EngineResult -> THREE.Group, materials, disposal, GLB export
@@ -241,6 +244,22 @@ The registry's optional `structure` selects fruit/root top attachments, cap/stal
 or stacked rounded bodies. Each part has a valid individual measurement; combined
 mass and volume are unavailable because attachments overlap at their joints.
 No rigging or hidden anatomy is generated. See DESIGN_DECISIONS for limitations.
+
+## Quadruped occlusion and anchors (contract v8)
+
+`anatomy/analyze.ts` assigns part roles and attachments, then `depth.ts` reads
+the labelled region boundaries. The depth pass compares the three boundary
+arms at each candidate T-junction and uses confident relative evidence to
+assign sides within existing leg and ear pairs. It combines the contour cues
+with view priors, cuts contradictions, and gives the remaining graph a stable
+nearest-first order. The attachment hierarchy comes from the region analysis.
+
+`anatomy/build.ts` uses those sides to place the independent volumes in depth
+and adds any inferred far legs behind the torso in the order. `anchors.ts`
+estimates a rump position for tail roots and shears only Z when the parent
+surface can still support the collar. Orientation, depth ranks, and anchor
+names travel with the rig. The lab's Depth order overlay uses the relations,
+cuts, representative junctions, and pivots in the anatomy debug payload.
 
 ## Extension points (not implemented)
 
