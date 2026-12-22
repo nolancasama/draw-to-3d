@@ -477,6 +477,18 @@ function addAnatomyGallery(add: (it: GalleryItem) => void): void {
       [P(325, 430), P(355, 430), P(355, 495), P(325, 495)],
     ]));
 
+  register('anatomy-front-tail-cat', 'Anatomy: front cat with a side tail',
+    'The front cat with a tail curling out from the side of its body; anatomically it grows from the rump, behind.', 'cat', outlined([
+      [P(265, 270), P(335, 270), P(370, 315), P(380, 380), P(365, 430), P(235, 430), P(220, 380), P(230, 315)],
+      [P(265, 270), P(225, 245), P(210, 210), P(220, 170), P(250, 150), P(350, 150),
+        P(380, 170), P(390, 210), P(375, 245), P(335, 270)],
+      [P(220, 170), P(215, 105), P(250, 150)],
+      [P(350, 150), P(385, 105), P(380, 170)],
+      [P(245, 430), P(275, 430), P(275, 495), P(245, 495)],
+      [P(325, 430), P(355, 430), P(355, 495), P(325, 495)],
+      [P(376, 405), P(420, 400), P(452, 368), P(462, 318), P(446, 312), P(436, 356), P(414, 380), P(378, 384)],
+    ]));
+
   const mirror = (regions: Point[][]) => regions.map((points) => points.map((p) => P(S - p.x, p.y)));
   register('anatomy-two-leg-dog', 'Anatomy: two visible legs',
     'Left-facing dog with only its near front and back legs drawn; hidden legs are a side-view inference.', 'dog',

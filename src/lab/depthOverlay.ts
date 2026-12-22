@@ -2,7 +2,7 @@ import type { AnatomyDebug } from '../engine';
 
 type XY = [number, number];
 
-export const DEPTH_OVERLAY_COLORS = { contour: '#007a86', anatomy: '#803ca3', removed: '#973140', anchor: '#8e5700' };
+export const DEPTH_OVERLAY_COLORS = { contour: '#007a86', anatomy: '#803ca3', override: '#c2410c', removed: '#973140', anchor: '#8e5700' };
 
 // The labelled pixels give each drawn part's area centroid, including multiple regions and holes.
 const centroidCache = new WeakMap<AnatomyDebug, Map<string, XY>>();

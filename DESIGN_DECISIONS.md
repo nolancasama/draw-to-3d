@@ -1174,3 +1174,28 @@ Poisson added a median 15.0 ms per warmed debug reconstruction with analysis
 and texture cached, with a maximum of 36.8 ms. Summing isolated volume times
 per drawing gave a median increase of 14.0 ms and a maximum of 30.2 ms.
 Chromebook timings are pending.
+
+## 2026-12-22 — Hand corrections to the anatomical interpretation (contract v9)
+
+**Decision.** The lab can correct a part's identity, its near/far or
+left/right side, a depth relation, a part's parent, its anatomical pivot, and
+the view. Corrections are saved in `ConversionSettings.anatomyOverrides`.
+They are applied to the 2D analysis before building, so the whole
+reconstruction regenerates: volumes, completion, depth placement, the rig and
+the texture assignment. Polygons are never just moved.
+
+**Why parts are named by a point, not an id or a region index.** Region
+numbering and part ids can change when the drawing or the analysis changes
+(the slice 1 near/far renaming already does this). A point inside the part
+survives both. An override whose point no longer lands in a labelled region is
+ignored and reported, never guessed.
+
+**Rejected.** Editing the built mesh (drag a leg in 3D): it would not survive
+the next convert, and the semantic model would disagree with the geometry.
+Storing region indices: fragile across edits.
+
+**Also.** Fixture `anatomy-front-tail-cat`: a front-view tail drawn out to the
+side. It confirmed the rump-rooted tail in renders (clean geometry). It also
+showed visible join ink at the tail root (0.29% / 0.69% at yaw 0 / 35, against
+0.00% for the front cat): a texture classification bug, fixed with this
+increment.

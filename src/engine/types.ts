@@ -38,8 +38,10 @@
  *   (AnatomyInfo.orientation/depthOrder, AnatomyPart.depthRank/side/anchor/inferredRoot,
  *   AnatomyDebug.occlusion/anchors/silhouette), and the experimental Poisson inflation control
  *   (AnatomyControls.poissonInflation, optional). Additive.
+ * 9 (2026-12-22): hand corrections (ConversionSettings.anatomyOverrides, optional; occlusion
+ *   evidence 'override'; AnatomyDebug.overrides). Additive.
  */
-export const ENGINE_FORMAT_VERSION = 8;
+export const ENGINE_FORMAT_VERSION = 9;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -240,6 +242,31 @@ export interface ConversionSettings {
   limits: LimitSettings;
   /** v6: anatomical reconstruction controls. Absent = DEFAULT_ANATOMY_CONTROLS. */
   anatomy?: AnatomyControls;
+  /** v9: hand corrections to the anatomical interpretation of this drawing. Absent = none. */
+  anatomyOverrides?: AnatomyOverrides;
+}
+
+/**
+ * v9: hand corrections, applied to the 2D analysis before building, so the semantic reconstruction is
+ * regenerated (not polygons moved). Parts are named by a point inside them (document px), because region
+ * numbering may change when the drawing changes; an override whose point no longer lies inside a labelled
+ * region is ignored and reported. Every override that is applied, or ignored, is listed in
+ * AnatomyInfo.inferred and AnatomyDebug.overrides.
+ */
+export interface AnatomyOverrides {
+  /**
+   * Re-label the region containing `at`. role 'none' merges it back into its neighbour (not a part).
+   * side picks near/far (side views) or left/right (front views) for legs and ears.
+   */
+  parts?: { at: [number, number]; role: AnatomyRole | 'none'; side?: 'near' | 'far' | 'left' | 'right' }[];
+  /** Force a depth relation: the part containing `front` is nearer the viewer than the one containing `back`. */
+  depth?: { front: [number, number]; back: [number, number] }[];
+  /** Re-attach the part containing `at` to the part containing `parent` (never creates a cycle; ignored if it would). */
+  attach?: { at: [number, number]; parent: [number, number] }[];
+  /** Move the anatomical root (pivot) of the part containing `at` to `pivot`, document px. */
+  pivots?: { at: [number, number]; pivot: [number, number] }[];
+  /** Override the detected view. */
+  view?: AnatomyView;
 }
 
 /**
@@ -490,7 +517,7 @@ export interface AnatomyDebug {
    * at = document px of the junction for contour evidence. Inferred (hidden) parts are included.
    */
   occlusion?: {
-    relations: { front: string; back: string; confidence: number; evidence: 'contour' | 'anatomy'; at?: [number, number] }[];
+    relations: { front: string; back: string; confidence: number; evidence: 'contour' | 'anatomy' | 'override'; at?: [number, number] }[];
     order: string[];
     /** Relations dropped to break contradictions, with the reason. */
     removed: { front: string; back: string; confidence: number; reason: string }[];
@@ -507,6 +534,8 @@ export interface AnatomyDebug {
    * but not covered; extra = covered but not drawn (analysis px). Diagnostic only: corrections are not applied.
    */
   silhouette?: { iou: number; missingPx: number; extraPx: number; width: number; height: number; data: Uint8Array };
+  /** v9: each hand correction from ConversionSettings.anatomyOverrides and what became of it. */
+  overrides?: { kind: 'part' | 'depth' | 'attach' | 'pivot' | 'view'; index: number; applied: boolean; partIds: string[]; reason: string }[];
 }
 
 /**
