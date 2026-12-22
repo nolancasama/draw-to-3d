@@ -34,8 +34,12 @@
  *   (AnatomyDebug.ink, originalTexture, volumes[].zones/halfDepthM, missing). Additive.
  * 7 (2026-12-20): head attachment controls (AnatomyControls.headBlend/headForward/headOverlap,
  *   optional in saved settings) and AnatomyDebug.attachments. Additive.
+ * 8 (2026-12-22): occlusion-based depth order, anatomical anchors and orientation
+ *   (AnatomyInfo.orientation/depthOrder, AnatomyPart.depthRank/side/anchor/inferredRoot,
+ *   AnatomyDebug.occlusion/anchors/silhouette), and the experimental Poisson inflation control
+ *   (AnatomyControls.poissonInflation, optional). Additive.
  */
-export const ENGINE_FORMAT_VERSION = 7;
+export const ENGINE_FORMAT_VERSION = 8;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -271,6 +275,13 @@ export interface AnatomyControls {
    * them, and the minimum depth by which the head stays pressed into its parent (front views).
    */
   headOverlap: number;
+  /**
+   * v8, experimental (DESIGN_DECISIONS 2026-12-22): blends each part's cross-section height from the
+   * existing local-radius round profile (0) towards a Monster Mash-style Poisson inflation profile
+   * (1: solve Δf = -c inside the part, f = 0 on its outline, height ∝ √f). Optional in saved settings;
+   * absent = 0, the existing profile. Changes geometry only, never the 2D analysis or the texture.
+   */
+  poissonInflation?: number;
 }
 
 // ─── Conversion request / result ────────────────────────────────────────────
@@ -471,7 +482,38 @@ export interface AnatomyDebug {
    * 1 = missing. Absorbed regions and lost slivers show up here.
    */
   missing?: { width: number; height: number; data: Uint8Array };
+  /**
+   * v8: foreground/background relations between parts, inferred from contour evidence (T-junctions:
+   * the occluder's outline runs on through the junction, the occluded part's outline stops there) and
+   * anatomical priors for the view, merged per pair and made acyclic by cutting the weakest evidence
+   * (after Monster Mash's depthInfAlgs / Palou 2013). `order` lists part ids nearest the viewer first.
+   * at = document px of the junction for contour evidence. Inferred (hidden) parts are included.
+   */
+  occlusion?: {
+    relations: { front: string; back: string; confidence: number; evidence: 'contour' | 'anatomy'; at?: [number, number] }[];
+    order: string[];
+    /** Relations dropped to break contradictions, with the reason. */
+    removed: { front: string; back: string; confidence: number; reason: string }[];
+  };
+  /**
+   * v8: where each part attaches anatomically, document px. drawnPivot is the visible join (the cut);
+   * pivot is the anatomical root actually used (different when the visible root is hidden, e.g. a tail
+   * emerging from behind the rump).
+   */
+  anchors?: { partId: string; anchor: AnatomyAnchor; drawnPivot: [number, number]; pivot: [number, number] }[];
+  /**
+   * v8, render-and-compare: the built mesh projected back in the drawing's view (orthographic, the
+   * document plane), compared with the drawn silhouette on the labels grid. iou in 0..1; missing = drawn
+   * but not covered; extra = covered but not drawn (analysis px). Diagnostic only: corrections are not applied.
+   */
+  silhouette?: { iou: number; missingPx: number; extraPx: number; width: number; height: number; data: Uint8Array };
 }
+
+/**
+ * v8: anatomical attachment region on the parent. shoulder/hip: front/rear legs; rump: tail; neck-base:
+ * neck or head on the torso's front; head-top: ears; face: muzzle, eyes; root: the torso.
+ */
+export type AnatomyAnchor = 'root' | 'shoulder' | 'hip' | 'rump' | 'neck-base' | 'head-top' | 'face' | 'other';
 
 // ─── Anatomical reconstruction ──────────────────────────────────────────────
 
@@ -524,6 +566,18 @@ export interface AnatomyPart {
   confidence: number;
   /** v5: radius of the joint's local blend (flare collar) around the pivot, metres; 0 for the root. */
   blendRadius?: number;
+  /** v8: position in AnatomyInfo.depthOrder (0 = nearest the viewer). */
+  depthRank?: number;
+  /**
+   * v8: near = the viewer's side of the animal's midplane, far = the other side, center = on the midplane
+   * (torso, head, tail); left/right in front views. For legs and ears, decided from occlusion evidence
+   * when it is confident, else from the drawing order as before.
+   */
+  side?: 'near' | 'far' | 'left' | 'right' | 'center';
+  /** v8: anatomical attachment region on the parent. */
+  anchor?: AnatomyAnchor;
+  /** v8: true when the pivot is an inferred anatomical root rather than the visible join (see AnatomyDebug.anchors). */
+  inferredRoot?: boolean;
 }
 
 export interface AnatomyInfo {
@@ -534,6 +588,14 @@ export interface AnatomyInfo {
   /** 0..1 overall. Below the planner's threshold the result falls back to organic inflation. */
   confidence: number;
   parts: AnatomyPart[];
+  /**
+   * v8: which way the animal faces. forward = unit world vector from rump to head; viewYawDeg = estimated
+   * yaw of the drawing's camera relative to the animal (0 = facing the viewer, ±90 = side views, 180 = from
+   * behind); confidence 0..1.
+   */
+  orientation?: { forward: Vec3; viewYawDeg: number; confidence: number };
+  /** v8: part ids nearest the viewer first (AnatomyDebug.occlusion.order, in the build). */
+  depthOrder?: string[];
   /** Plain statements of what was inferred (hidden legs, depth placement, ...). */
   inferred: string[];
 }

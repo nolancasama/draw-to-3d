@@ -1,14 +1,14 @@
 import type { AnatomyControls, ConversionMethod, ConversionSettings, Diagnostic, ExtrudeSettings, MethodSettings, QualityPreset } from './types';
 
 /** Anatomy control defaults (DESIGN_DECISIONS "Anatomy controls"). Each 0..1. */
-export const DEFAULT_ANATOMY_CONTROLS: Readonly<AnatomyControls> = Object.freeze({
+export const DEFAULT_ANATOMY_CONTROLS: Readonly<Required<AnatomyControls>> = Object.freeze({
   inkRemoval: 1, partOverlap: 0.25, jointBlend: 0, earInflation: 0.65, hiddenCompletion: 0.85, normalSmoothing: 0.15,
-  headBlend: 0.1, headForward: 0.25, headOverlap: 0.5,
+  headBlend: 0.1, headForward: 0.25, headOverlap: 0.5, poissonInflation: 0,
 });
 export const ANATOMY_CONTROL_KEYS = Object.keys(DEFAULT_ANATOMY_CONTROLS) as (keyof AnatomyControls)[];
 
 /** The settings' anatomy controls, each clamped to 0..1, defaults where missing. */
-export function anatomyControls(s: ConversionSettings): AnatomyControls {
+export function anatomyControls(s: ConversionSettings): Required<AnatomyControls> {
   const out = { ...DEFAULT_ANATOMY_CONTROLS };
   for (const k of ANATOMY_CONTROL_KEYS) {
     const v = s.anatomy?.[k];

@@ -1003,3 +1003,80 @@ sheets written to `.tmp/ink-probe/`.
   the top of a user slider, not a default.
 - Ink lines drawn across a body (horse 4) that segmentation does not use as
   part boundaries stay, as before (ambiguous class).
+
+## 2026-12-22 — Monster Mash integration (plan review)
+
+**Request.** A 13-phase plan: semantic creature structure, depth order from
+overlap, anatomical attachment, Monster Mash (MM) inflation / stitching /
+layered ARAP, hidden anatomy, render-and-compare, lab debugging, benchmarks.
+
+**What MM actually is** (google/monster-mash, Apache-2.0, C++ to WASM via
+Emscripten; read at HEAD on 2026-12-22):
+- Inflation (`reconstruction.cpp`): per region, solve Δf = −c on a Triangle
+  mesh with f = 0 on the outline (cotangent Laplacian, Voronoi mass matrix,
+  `igl::min_quad_with_fixed`), then z = √f. One global sparse solve.
+- Layers: user-set drawing order, plus optional automatic inference
+  (`depthInfAlgs.cpp`, after Palou 2013): T-junctions on the region image,
+  in/out boundary angles give a weighted "A in front of B" edge, parallel
+  edges merged by the probabilistic OR, a probabilistic Floyd–Warshall
+  closure finds cycles, a min-cut removes the weakest edges, topological sort.
+- Stitching: a front part's outline is fused onto the surface behind it
+  ("armpits" stitching), then the whole mesh is re-solved as one surface.
+- Animation: layered ARAP on the stitched mesh from user control points.
+- Dependencies: Eigen (MPL2), libigl (MPL2), SDL2, and Shewchuk's Triangle
+  via `igl::triangle`, whose licence forbids commercial use without
+  permission.
+
+**Accepted (this increment).**
+1. **Occlusion and depth order** (`anatomy/depth.ts`, new). Port the MM /
+   Palou pipeline to TypeScript on our labels grid: T-junction evidence,
+   probabilistic merge, cycle removal, topological order. Combine it with
+   view priors (front view: head before torso, tail behind it; side view:
+   near legs before torso before far legs). Contour evidence wins only when
+   confident. Output `AnatomyDebug.occlusion`, `AnatomyInfo.depthOrder`,
+   `AnatomyPart.depthRank` and `side`. Near/far legs come from this evidence
+   when it is confident, else from the old drawing order. Depth order is
+   kept separate from attachment (overlap does not mean attached).
+2. **Anatomical anchors and orientation.** Every part gets an anchor
+   (shoulder, hip, rump, neck-base, head-top, face). A tail whose visible
+   root is hidden by the torso, or that leaves the side of a front-view
+   body, is rooted at the rump. The 2D outline is unchanged. Only depth is
+   bent along the tail (a depth-only shear from the anatomical root to the
+   visible part), so the drawn silhouette is kept exactly and the tail
+   swings from the correct pivot. `AnatomyInfo.orientation` records the
+   forward direction and the view yaw.
+3. **Poisson inflation as an experimental control** (`poissonInflation`,
+   default 0). The same Δf = −c, √f profile, solved per part on its existing
+   cropped grid with a matrix-free conjugate gradient. Blended with the
+   current local-radius profile, so 0 is byte-identical to today. It becomes
+   the default only if the comparison probe shows a clear win.
+4. **Render-and-compare as a diagnostic.** Project the built mesh in the
+   drawing's view and compare it with the drawn silhouette (IoU and
+   missing / extra maps). Report only, with no automatic correction yet.
+5. **Lab.** A "Depth order" overlay (part ranks, relations, junctions,
+   removed contradictions), anchors with the drawn vs anatomical pivot, a
+   silhouette-compare overlay, and a Poisson slider in Anatomy.
+
+**Rejected.**
+- **WASM integration of MM.** Triangle's licence; Eigen, libigl and SDL add
+  about 1 MB+ of WASM to a Chromebook page; MM's reconstruction is coupled
+  to its UI state (RecData, ImgData). We port the algorithms (credited in
+  NOTICE.md) rather than the binary.
+- **MM boundary stitching for head and body joins.** It fuses the parts into
+  one re-solved surface, which is the melted look the plan forbids. Pressed
+  independent volumes plus the existing crease fillet stay. Stitching is not
+  needed anywhere else either: tails and legs already sink into their parent.
+- **Layered ARAP at runtime.** It needs a sparse factorisation plus per-frame
+  local/global iterations over the whole mesh, on a 4 GB Chromebook, every
+  frame, for every animal on screen. The skeleton skin with collars gives the
+  same head turns, tail wags and leg swings at almost no cost. Revisit only
+  as an offline quality mode if collars visibly fail.
+
+**Deferred.**
+- Manual corrections in the lab (part identity, depth order, attachment) need
+  an override contract. Next increment, now that depth order and anchors are
+  explicit data.
+- Automatic correction from render-and-compare.
+- Bird, fish and insect templates (the engine reports them unavailable).
+- Chromebook (N100 / 500e Gen 4) measurement: no device here. Figures are
+  reported for the machine they were measured on.
