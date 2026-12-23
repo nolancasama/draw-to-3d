@@ -545,6 +545,36 @@ function addAnatomyGallery(add: (it: GalleryItem) => void): void {
       ellipse(300, 235, 32, 22, CREAM), ellipse(275, 195, 7, 8, BLACK), ellipse(325, 195, 7, 8, BLACK), ellipse(300, 225, 10, 7, BLACK),
     ]);
 
+  // v10 reference-guided fixtures. A three-quarter view: the head is drawn over the front of the torso
+  // (its outline hides the torso's), both eyes show on the turned face, and all four legs are visible,
+  // the far pair a little higher. The reference fit should read a turned animal facing right.
+  register('anatomy-three-quarter-dog', 'Anatomy: three-quarter dog',
+    'Dog turned towards the viewer, facing right: the head overlaps the front of the body, two eyes, four legs with the far pair higher.', 'dog', [
+      polygon([P(280, 452), P(306, 452), P(306, 372), P(280, 372)], null, BLACK, outlineWidth),
+      polygon([P(222, 452), P(248, 452), P(248, 372), P(222, 372)], null, BLACK, outlineWidth),
+      polygon([P(190, 300), P(150, 262), P(128, 222), P(146, 214), P(166, 252), P(196, 280)], null, BLACK, outlineWidth),
+      ellipse(285, 315, 115, 70, WHITE, BLACK, outlineWidth),
+      polygon([P(318, 470), P(346, 470), P(346, 370), P(318, 370)], WHITE, BLACK, outlineWidth),
+      polygon([P(196, 470), P(224, 470), P(224, 370), P(196, 370)], WHITE, BLACK, outlineWidth),
+      polygon([P(352, 178), P(346, 120), P(384, 160)], null, BLACK, outlineWidth),
+      polygon([P(408, 162), P(440, 118), P(444, 182)], null, BLACK, outlineWidth),
+      ellipse(390, 222, 64, 60, WHITE, BLACK, outlineWidth),
+      ellipse(392, 210, 6, 7, BLACK), ellipse(424, 210, 6, 7, BLACK), ellipse(412, 238, 9, 6, BLACK),
+    ]);
+
+  // A sitting cat facing left: the torso rises steeply towards the head, the front legs stand straight
+  // and the hind leg is a folded haunch. The pose should read as sitting, not as a standing cat.
+  register('anatomy-sitting-cat', 'Anatomy: sitting cat',
+    'Left-facing cat sitting up: a steep torso, straight front legs, a folded haunch and a tail along the ground.', 'cat', outlined([
+      [P(250, 250), P(300, 222), P(350, 250), P(385, 320), P(392, 400), P(360, 440), P(275, 440), P(245, 400), P(232, 320)],
+      [P(250, 250), P(215, 245), P(190, 215), P(188, 170), P(215, 140), P(262, 138), P(292, 165), P(300, 222)],
+      [P(196, 158), P(192, 108), P(226, 142)],
+      [P(250, 139), P(272, 100), P(285, 150)],
+      [P(250, 440), P(276, 440), P(276, 520), P(250, 520)],
+      [P(330, 440), P(392, 400), P(410, 470), P(380, 520), P(318, 520), P(318, 480)],
+      [P(392, 470), P(440, 500), P(500, 505), P(505, 520), P(440, 520), P(392, 500)],
+    ]));
+
   // A 3 px break between round caps at the top of the torso is within the
   // assisted close-gaps repair; the remaining closed regions stay unambiguous.
   const gappyTorso = [P(280, 225), ...torso.slice(3), ...torso.slice(0, 3), P(270, 225)];

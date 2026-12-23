@@ -25,6 +25,13 @@
   and view before building; the lab's Debug tab has a Corrections panel
   (click a part while Body parts or Depth order is shown). Also ground-truth
   labels and an accuracy measurement (`npm run anatomy:accuracy`).
+- Anatomy v10 (2026-12-23): reference-guided anatomy. `anatomy/reference/` holds a deformable 3D
+  quadruped body plan (anchors, sides, joint limits), 13 projected views and a viewpoint/pose fit
+  (`AnatomyInfo.reference`). With `AnatomyControls.referenceGuidance` (default 1), front views get hidden
+  hind legs at the hips. Confident three-quarter views get head, leg and rump depth from the plan.
+  Front-view side tails are now rooted behind the body at every budget (a bug fix). Lab: Reference
+  anatomy overlay, Body plan/Viewpoint/Pose rows, a guidance slider, and Viewpoint and Pose corrections.
+  New fixtures `anatomy-three-quarter-dog` and `anatomy-sitting-cat` (DESIGN_DECISIONS 2026-12-23).
 
 The lab is deployed to GitHub Pages from `main` by
 `.github/workflows/deploy-pages.yml` (units, then build, then deploy).
@@ -49,7 +56,8 @@ blocked in this execution environment).
 
 ## What exists
 - `src/engine/`: pure-TS engine (no DOM, no Three). Contract:
-  `src/engine/types.ts`, contract version 8 (v8 slice 1: depth order, side,
+  `src/engine/types.ts`, contract version 10 (v10: AnatomyInfo.reference, AnatomyDebug.reference,
+  referenceGuidance, viewYawDeg/pose corrections; v9: hand corrections; v8 slice 1: depth order, side,
   anchors and orientation; v8 slice 2: `poissonInflation` and
   `AnatomyDebug.silhouette`; v7: head controls headBlend /
   headForward / headOverlap and `AnatomyDebug.attachments`; v6:
@@ -163,6 +171,14 @@ blocked in this execution environment).
     spot-checked by Claude (3 of 24 at full size).
 
 ## Tests
+
+v10 (2026-12-23, Nolan's MacBook, Apple A18 Pro): 313 engine tests, typecheck, build; `npm run e2e`
+34/34 and `npm run e2e:visual` 4/4 on hardware ANGLE Metal. `anatomy-reference.test.ts` covers the plan,
+views, fit, false-positive guard on held-out drawings, side-view byte identity, front hidden legs, the
+three-quarter depth and the tail root at budgets from 5k to 30k (shown to fail with guidance off and,
+for the tail, on the v9 code). Accuracy: gallery 14/14 build, 90/93 role, 44/44 side, 8/12 depth;
+held-out unchanged (13/24, 53/144, 2/5, 2/11). Median reconstruction 188.9 ms over 37 drawings, fit
+0.11 ms.
 
 v9 (2026-12-22, Nolan's MacBook, Apple A18 Pro): 297 engine tests, typecheck,
 build; `npm run e2e` 33/33 and `npm run e2e:visual` 4/4 on hardware ANGLE Metal.
@@ -285,7 +301,11 @@ ink maps matched byte for byte, and successful conversions met their budgets.
   unavailable to avoid double-counting (individual closed parts are measured).
 - Hidden far legs are copies of the near legs. GLB export does not carry the
   skin yet (engine data does).
-- Front-view quadrupeds get only the legs that were drawn.
+- Front-view hidden hind legs sit only slightly behind the front pair: they must stay inside the
+  torso's thin underside to remain attached.
+- Reference fit: three-quarter views are recognised only from strong cues (head over the torso, two
+  eyes, four legs). Sitting, lying and jumping drawings fit poorly and are never turned. Rear views are
+  reported, not built. Only the quadruped plan exists.
 - Some real cups are perspective drawings that do not revolve. They fall back to
   inflation, with METHOD_FALLBACK and CAPABILITY_LOST.
 - Inherited from Phase 2: lathe ink specks, coarse-polygon facets,
@@ -297,6 +317,9 @@ measurement shows: held-out depth order (2/11: most pairs have no stated
 relation, or the engine lacks the part, e.g. front-view muzzles and horse
 necks/tails), and held-out roles on built drawings (53/81).
 
+0. Reference-guided anatomy (v10) is live. Next for it: more three-quarter and sitting fixtures from
+   real children's drawings to calibrate the fit; then a bird or fish plan (Stage E) once quadrupeds
+   show clear gains; a neutral-pose rig from the classified pose.
 1. Measure animal reconstruction on a real N100 Chromebook. If it is slow,
    optimise the per-part fields and `joints.ts` collar queries (both run
    per part / per vertex), and the second rasterization for bridging.

@@ -3,7 +3,7 @@ import type { AnatomyControls, ConversionMethod, ConversionSettings, Diagnostic,
 /** Anatomy control defaults (DESIGN_DECISIONS "Anatomy controls"). Each 0..1. */
 export const DEFAULT_ANATOMY_CONTROLS: Readonly<Required<AnatomyControls>> = Object.freeze({
   inkRemoval: 1, partOverlap: 0.25, jointBlend: 0, earInflation: 0.65, hiddenCompletion: 0.85, normalSmoothing: 0.15,
-  headBlend: 0.1, headForward: 0.25, headOverlap: 0.5, poissonInflation: 0,
+  headBlend: 0.1, headForward: 0.25, headOverlap: 0.5, poissonInflation: 0, referenceGuidance: 1,
 });
 export const ANATOMY_CONTROL_KEYS = Object.keys(DEFAULT_ANATOMY_CONTROLS) as (keyof AnatomyControls)[];
 

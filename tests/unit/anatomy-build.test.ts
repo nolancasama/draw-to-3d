@@ -326,17 +326,22 @@ describe('anatomical build', () => {
     }, 60_000);
   }
 
-  test('hidden far legs: side views with two drawn legs only, never front views', () => {
+  test('hidden legs: far legs in side views with two drawn legs; hind legs at the hips in front views', () => {
     for (const id of SYNTHETIC) {
       const a = run(id).anatomy!;
       const inferred = a.parts.filter((p) => p.source === 'inferred');
-      if (a.view === 'front') expect(inferred, id).toEqual([]);
       for (const p of inferred) {
         expect(p.role).toBe('leg');
-        expect(p.id).toMatch(/-far$/);
+        if (a.view === 'front') {
+          expect(p.id, id).toMatch(/^leg-back-(left|right)$/);
+          expect(p.anchor).toBe('hip');
+        } else expect(p.id).toMatch(/-far$/);
       }
-      if (inferred.length) expect(a.inferred.some((s) => /far-side legs/.test(s))).toBe(true);
+      if (a.view === 'front') expect(inferred.length, id).toBe(a.parts.filter((p) => /^leg-front-/.test(p.id)).length);
+      if (inferred.length && a.view !== 'front') expect(a.inferred.some((s) => /far-side legs/.test(s))).toBe(true);
     }
+    const plain = run('anatomy-front-cat', { settings: { ...settingsFor(item('anatomy-front-cat')), anatomy: { ...settingsFor(item('anatomy-front-cat')).anatomy!, referenceGuidance: 0 } } }).anatomy!;
+    expect(plain.parts.some((p) => p.source === 'inferred')).toBe(false);
     const off = run('anatomy-two-leg-dog', { inferHiddenLegs: false }).anatomy!;
     expect(off.parts.some((p) => p.source === 'inferred')).toBe(false);
   }, 120_000);
@@ -504,7 +509,7 @@ describe('anatomical build', () => {
   test('engine data carries the rig and part ids; output is deterministic', () => {
     const a = run('anatomy-front-cat'), b = run('anatomy-front-cat');
     const e = toEngineData(a);
-    expect(e.formatVersion).toBe(9);
+    expect(e.formatVersion).toBe(10);
     expect(e.anatomy?.parts.length).toBe(a.anatomy!.parts.length);
     expect(e.parts.every((p) => typeof p.anatomyId === 'string')).toBe(true);
     // Timings differ run to run; everything else must be identical.

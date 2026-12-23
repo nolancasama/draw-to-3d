@@ -2,6 +2,7 @@
 // building (build.ts). Everything here is in document px (y down), before any world transform.
 // Analysis decides WHAT the parts are and where they join; building decides their volume.
 import type { AnatomyDebug, AnatomyFamily, AnatomyPart, AnatomyRole, AnatomyView } from '../types';
+import type { ReferenceFit } from './reference/fit';
 
 /** One 2D part found in the drawing. */
 export interface LayoutPart {
@@ -54,6 +55,8 @@ export interface AnatomyLayout {
   debug: AnatomyDebug;
   /** Reasons the confidence was lowered, plain English, for diagnostics. */
   notes: string[];
+  /** v10: the reference body plan fitted to this layout (null when there is no torso to fit). */
+  reference?: ReferenceFit | null;
 }
 
 /** Families whose template is implemented. Others report ANATOMY_NOT_AVAILABLE. */

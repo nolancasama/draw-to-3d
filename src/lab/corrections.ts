@@ -12,6 +12,13 @@ const roles: [PartEdit['role'], string][] = [
   ['segment', 'Segment'], ['body', 'Body'], ['none', 'Not a part'],
 ];
 const arrayKeys = { part: 'parts', attach: 'attach', depth: 'depth', pivot: 'pivots' } as const;
+/** Reference viewpoints offered for correction (yaw degrees; see AnatomyOverrides.viewYawDeg). */
+const viewpoints: [string, string][] = [
+  ['', 'Auto'], ['0', 'Front'], ['45', 'Three-quarter front, facing right'], ['-45', 'Three-quarter front, facing left'],
+  ['90', 'Side, facing right'], ['-90', 'Side, facing left'], ['135', 'Three-quarter rear, facing right'],
+  ['-135', 'Three-quarter rear, facing left'], ['180', 'Rear'],
+];
+const poses: [string, string][] = [['', 'Auto'], ['standing', 'Standing'], ['sitting', 'Sitting'], ['walking', 'Walking'], ['lying', 'Lying'], ['jumping', 'Jumping']];
 
 export function correctionRegionAt(stages: DebugStages | undefined, at: readonly [number, number]): Region | undefined {
   const debug = stages?.anatomy;
@@ -60,6 +67,8 @@ function replace<T>(entries: readonly T[] | undefined, index: number, entry?: T)
 function write(state: LabState, next: AnatomyOverrides, changed: () => void): void {
   const overrides: AnatomyOverrides = {};
   if (next.view) overrides.view = next.view;
+  if (next.viewYawDeg !== undefined) overrides.viewYawDeg = next.viewYawDeg;
+  if (next.pose) overrides.pose = next.pose;
   if (next.parts?.length) overrides.parts = next.parts;
   if (next.attach?.length) overrides.attach = next.attach;
   if (next.depth?.length) overrides.depth = next.depth;
@@ -84,6 +93,8 @@ function activeCorrections(overrides: AnatomyOverrides) {
   const point = ([x, y]: XY) => `(${Math.round(x)}, ${Math.round(y)})`;
   const entries: { kind: OverrideKind; index: number; label: string }[] = [];
   if (overrides.view) entries.push({ kind: 'view', index: 0, label: `View · ${overrides.view}` });
+  if (overrides.viewYawDeg !== undefined) entries.push({ kind: 'viewpoint', index: 0, label: `Viewpoint · ${viewpoints.find(([v]) => Number(v) === overrides.viewYawDeg && v !== '')?.[1] ?? `${overrides.viewYawDeg}°`}` });
+  if (overrides.pose) entries.push({ kind: 'pose', index: 0, label: `Pose · ${overrides.pose}` });
   overrides.parts?.forEach(({ at, role, side }, index) => entries.push({
     kind: 'part', index, label: `${roles.find(([value]) => value === role)?.[1] ?? role}${side ? ` · ${side}` : ''} at ${point(at)}`,
   }));
@@ -151,6 +162,12 @@ export function buildCorrections(host: HTMLElement, state: LabState, changed: ()
           .map(([value, label]) => option(value, label, view)).join('')}
         ${view === 'unknown' ? option('unknown', 'Unknown', view) : ''}
       </select></div>
+      <div class="field"><label for="correction-viewpoint" title="Viewpoint of the reference body plan: turns the reconstruction's depth (three-quarter views).">Viewpoint</label><select id="correction-viewpoint" data-testid="correction-viewpoint">
+        ${viewpoints.map(([value, label]) => option(value, label, overrides.viewYawDeg === undefined ? '' : String(overrides.viewYawDeg))).join('')}
+      </select></div>
+      <div class="field"><label for="correction-pose">Pose</label><select id="correction-pose" data-testid="correction-pose">
+        ${poses.map(([value, label]) => option(value, label, overrides.pose ?? '')).join('')}
+      </select></div>
       ${relations.length ? `<details${depthOpen ? ' open' : ''}>
         <summary>Depth relations (${relations.length})</summary>
         ${relations.map(({ front, back, evidence }, i) => `
@@ -174,6 +191,8 @@ export function buildCorrections(host: HTMLElement, state: LabState, changed: ()
       el?.addEventListener('change', () => apply(el.value));
     };
     select('view', (v) => write(state, { ...overrides, view: v ? v as AnatomyOverrides['view'] : undefined }, changed));
+    select('viewpoint', (v) => write(state, { ...overrides, viewYawDeg: v === '' ? undefined : Number(v) }, changed));
+    select('pose', (v) => write(state, { ...overrides, pose: v ? v as AnatomyOverrides['pose'] : undefined }, changed));
     if (at) {
       const atPoint: XY = [...at];
       select('role', (v) => write(state, { ...overrides, parts: replace(overrides.parts, partIndex, { at: atPoint, role: v as PartEdit['role'] }) }, changed));
@@ -196,6 +215,8 @@ export function buildCorrections(host: HTMLElement, state: LabState, changed: ()
     host.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((button) => button.addEventListener('click', () => {
       const kind = button.dataset.remove as OverrideKind, index = Number(button.dataset.index);
       if (kind === 'view') write(state, { ...overrides, view: undefined }, changed);
+      else if (kind === 'viewpoint') write(state, { ...overrides, viewYawDeg: undefined }, changed);
+      else if (kind === 'pose') write(state, { ...overrides, pose: undefined }, changed);
       else {
         const key = arrayKeys[kind];
         write(state, { ...overrides, [key]: overrides[key]?.filter((_, i) => i !== index) }, changed);

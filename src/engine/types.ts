@@ -40,8 +40,11 @@
  *   (AnatomyControls.poissonInflation, optional). Additive.
  * 9 (2026-12-22): hand corrections (ConversionSettings.anatomyOverrides, optional; occlusion
  *   evidence 'override'; AnatomyDebug.overrides). Additive.
+ * 10 (2026-12-23): reference-guided anatomy (DESIGN_DECISIONS 2026-12-23). AnatomyInfo.reference,
+ *   AnatomyDebug.reference, AnatomyControls.referenceGuidance (optional), AnatomyOverrides.viewYawDeg
+ *   and .pose (optional), override report kinds 'viewpoint' and 'pose'. Additive.
  */
-export const ENGINE_FORMAT_VERSION = 9;
+export const ENGINE_FORMAT_VERSION = 10;
 export const PROJECT_FORMAT_VERSION = 1;
 
 // ─── Basic types ────────────────────────────────────────────────────────────
@@ -267,6 +270,13 @@ export interface AnatomyOverrides {
   pivots?: { at: [number, number]; pivot: [number, number] }[];
   /** Override the detected view. */
   view?: AnatomyView;
+  /**
+   * v10: the drawing's viewpoint for the reference body plan, degrees: 0 = the animal faces the viewer,
+   * +90 = it faces image right, ±45 three-quarter front, 180 from behind. Overrides the fitted viewpoint.
+   */
+  viewYawDeg?: number;
+  /** v10: the pose shown in the drawing, overriding the classified pose. */
+  pose?: AnatomyPose;
 }
 
 /**
@@ -309,6 +319,14 @@ export interface AnatomyControls {
    * absent = 0, the existing profile. Changes geometry only, never the 2D analysis or the texture.
    */
   poissonInflation?: number;
+  /**
+   * v10 (DESIGN_DECISIONS 2026-12-23): how far the fitted reference body plan places what the drawing
+   * cannot show: hidden hind legs in front views, and head, leg and rump depth in confident
+   * three-quarter views. 0 = drawing-only placement as in v9 (the tail-root fix of 2026-12-23 applies at
+   * every setting); 1 = full guidance.
+   * Never changes the 2D analysis, the drawn silhouette or the texture. Optional; absent = 1.
+   */
+  referenceGuidance?: number;
 }
 
 // ─── Conversion request / result ────────────────────────────────────────────
@@ -535,7 +553,23 @@ export interface AnatomyDebug {
    */
   silhouette?: { iou: number; missingPx: number; extraPx: number; width: number; height: number; data: Uint8Array };
   /** v9: each hand correction from ConversionSettings.anatomyOverrides and what became of it. */
-  overrides?: { kind: 'part' | 'depth' | 'attach' | 'pivot' | 'view'; index: number; applied: boolean; partIds: string[]; reason: string }[];
+  overrides?: { kind: 'part' | 'depth' | 'attach' | 'pivot' | 'view' | 'viewpoint' | 'pose'; index: number; applied: boolean; partIds: string[]; reason: string }[];
+  /**
+   * v10: the fitted reference body plan projected into the drawing (document px). jointIds and joints
+   * (x, y, depth per joint): the reference skeleton; bones join two joint indices; part = plan part;
+   * status: observed (a drawn part matched it), inferred (the build adds it) or hidden (not drawn, not
+   * built). anchors (x, y, depth per anchor in anchorPoints): attachment anchors and the drawn joins they
+   * correspond to. forward: rump to neck base (x0, y0, x1, y1). depth: camera depth in torso heights
+   * (positive = towards the viewer). Coordinates are typed arrays so results serialise byte-stably.
+   */
+  reference?: {
+    jointIds: string[];
+    joints: Float32Array;
+    bones: { part: string; partId: string | null; from: number; to: number; side: 'near' | 'far' | 'left' | 'right' | 'center'; status: 'observed' | 'inferred' | 'hidden' }[];
+    anchors: { name: string; partId: string | null; drawnAt: Float32Array | null }[];
+    anchorPoints: Float32Array;
+    forward: Float32Array;
+  };
 }
 
 /**
@@ -555,6 +589,38 @@ export type AnatomyRole =
 
 /** Which way the drawn animal faces the viewer. */
 export type AnatomyView = 'side-left' | 'side-right' | 'front' | 'unknown';
+
+/** v10: the pose a drawing shows, separate from the animal's body plan. */
+export type AnatomyPose = 'standing' | 'sitting' | 'walking' | 'lying' | 'jumping';
+
+/**
+ * v10: the reference body plan fitted to the drawing. The plan supplies anatomy (where parts attach,
+ * the facing direction, which limbs are hidden); the drawing supplies every shape and proportion.
+ */
+export interface AnatomyReference {
+  plan: AnatomyFamily;
+  /** Fitted viewpoint (see AnatomyOverrides.viewYawDeg); pitch > 0 = seen from above. */
+  view: { label: string; yawDeg: number; pitchDeg: number };
+  /** Probability of the fitted viewpoint among the candidates, 0..1. */
+  confidence: number;
+  /** True when a viewpoint of a different kind (e.g. side against three-quarter) is nearly as likely. */
+  ambiguous: boolean;
+  /**
+   * How badly the best viewpoint explains the drawn parts: summed squared normalised feature errors
+   * (0 = perfect). Above 8 the fit is poor and the build does not turn the animal for it.
+   */
+  fitError: number;
+  /** The most likely viewpoints, best first, with probabilities. */
+  alternatives: { label: string; yawDeg: number; pitchDeg: number; probability: number }[];
+  pose: { kind: AnatomyPose; confidence: number; evidence: string[] };
+  /** Proportions measured from the drawing, in torso heights (the plan never normalises them). */
+  proportions: Record<string, number>;
+  /** 'fitted' | 'override' | 'view-override': where the viewpoint came from. */
+  source: 'fitted' | 'override' | 'view-override';
+  /** referenceGuidance used by the build, and what the reference changed in it (plain English). */
+  guidance: number;
+  applied: string[];
+}
 
 /**
  * Joint limits in the part's local frame (see AnatomyPart.rotation).
@@ -625,6 +691,8 @@ export interface AnatomyInfo {
   orientation?: { forward: Vec3; viewYawDeg: number; confidence: number };
   /** v8: part ids nearest the viewer first (AnatomyDebug.occlusion.order, in the build). */
   depthOrder?: string[];
+  /** v10: the reference body plan fitted to the drawing. */
+  reference?: AnatomyReference;
   /** Plain statements of what was inferred (hidden legs, depth placement, ...). */
   inferred: string[];
 }

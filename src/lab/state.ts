@@ -24,6 +24,8 @@ export interface DebugOverlays {
   zones: boolean;
   attachment: boolean;
   depthOrder: boolean;
+  /** v10: the fitted reference body plan. */
+  reference: boolean;
   /** Drawn silhouette no part volume covers (magenta). */
   missing: boolean;
   /** Projected mesh comparison: red missing pixels, blue extra pixels. */
@@ -44,7 +46,7 @@ export class LabState {
     tool: 'brush', color: [30, 30, 30, 255], width: 12, shapeFilled: true, fillTolerance: 32,
     grid: false, snap: false, gridSize: 25, symmetry: false,
   };
-  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false, volumes: false, inkClasses: false, zones: false, missing: false, attachment: false, depthOrder: false, silhouette: false };
+  overlays: DebugOverlays = { mask: false, rawContours: false, simplified: false, triangulation: false, anatomy: false, volumes: false, inkClasses: false, zones: false, missing: false, attachment: false, depthOrder: false, silhouette: false, reference: false };
   autoConvert = true;
   /**
    * How the method is chosen. 'auto': from the category (the player's choice, else recognition);

@@ -17,9 +17,9 @@ const sameArray = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b
 describe('anatomy controls', () => {
   test('defaults, validation and loading older settings', () => {
     expect(defaultSettings().anatomy).toEqual({ inkRemoval: 1, partOverlap: 0.25, jointBlend: 0, earInflation: 0.65, hiddenCompletion: 0.85, normalSmoothing: 0.15,
-      headBlend: 0.1, headForward: 0.25, headOverlap: 0.5, poissonInflation: 0 });
+      headBlend: 0.1, headForward: 0.25, headOverlap: 0.5, poissonInflation: 0, referenceGuidance: 1 });
     // v6 settings predate the head controls and the reserved v8 inflation field.
-    const { headBlend: _b, headForward: _f, headOverlap: _o, poissonInflation: _p, ...v6 } = DEFAULT_ANATOMY_CONTROLS;
+    const { headBlend: _b, headForward: _f, headOverlap: _o, poissonInflation: _p, referenceGuidance: _g, ...v6 } = DEFAULT_ANATOMY_CONTROLS;
     expect(validateSettings({ ...defaultSettings(), anatomy: v6 as AnatomyControls })).toEqual([]);
     expect(mergeSettings(defaultSettings(), { anatomy: v6 }).anatomy).toEqual(DEFAULT_ANATOMY_CONTROLS);
     const bad = { ...defaultSettings(), anatomy: { ...DEFAULT_ANATOMY_CONTROLS, jointBlend: 1.5 } };

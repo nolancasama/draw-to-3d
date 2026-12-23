@@ -1229,3 +1229,83 @@ transitively. Ranks are not used: unrelated parts are ordered by id, which
 would score them by the alphabet. A side-view parent and its own near leg or
 ear are not scored, because the body hides the joint while the part as a whole
 is on the viewer's side, so neither order is wrong.
+
+## 2026-12-23 — Reference-guided anatomy: a deformable quadruped body plan (contract v10)
+
+**Plan review.** Nolan supplied a 14-phase plan for "reference-guided anatomical reconstruction".
+Much of it already existed: segmentation and labelling, depth order from T-junctions, near/far sides,
+rump-rooted tails, hidden far legs, independent pressed volumes, head controls, the render-and-compare
+silhouette, and hand corrections (v8, v9). Kept and extended rather than duplicated. Decisions per element:
+
+- **Accepted:** a compact parameterised 3D quadruped body plan (`anatomy/reference/`), with
+  anatomical directions, anchors, near/far sides, joint limits and cross-sections. Plus views projected
+  from the one skeleton, a viewpoint fit with probabilities and ambiguity, pose classification, hidden
+  hind legs, three-quarter depth placement, a Reference anatomy lab overlay, and viewpoint and pose
+  corrections. Proportions are measured from the drawing and only clamped to wide ranges, never
+  normalised.
+- **Modified: views are compared by part features, not rendered silhouettes.** The drawing supplies
+  every proportion, so a raster comparison against a generic plan would mostly measure proportion
+  mismatch. Comparing where the head, eyes, ears, legs and tail root fall in each projection, after
+  fitting the drawing's own proportions, discriminates viewpoints directly and costs about 0.1 ms.
+- **Modified: render-and-compare stays a check.** The existing drawing-view silhouette comparison is the
+  check, and no correction loop is added (the plan warned against expensive loops). The reference never
+  moves anything in the drawing plane, so the silhouette cannot get worse because of it. Tests assert
+  this for the hidden legs and for the three-quarter dog.
+- **Modified: pose is classified and reported, and feeds the fit.** It does not repose the mesh. The
+  volumes are inflated from the drawn shapes, so a sitting cat's legs already keep their drawn pose. A
+  neutral-pose rig is future work, as the plan allowed.
+- **Rejected for now:** other body plans (Stage E says expand only after the quadruped shows
+  improvement), a body-plan selector in the lab (one plan, and the project forbids placeholder UI), a
+  rear view in the build (reported as an alternative only; no fixture, very rare in children's drawings).
+  Also rejected: a Monster Mash dependency (none added; the experimental Poisson control still works
+  with this).
+
+**What the build takes from the reference** (`AnatomyControls.referenceGuidance`, default 1):
+1. Front views: the hind legs the plan has and the drawing hides are added at the hips, behind the torso
+   (copies of the front leg on each side, at the same drawn position and resolution, so the drawing view
+   is unchanged). Before this, a front-view quadruped had only the two legs that were drawn.
+2. Three-quarter views, only when the fit is confident (probability ≥ 0.5), unambiguous (no other kind
+   of view within 0.6×), fits well (residual ≤ 8) and agrees with the layout's facing: the head is
+   offset towards (or away from) the viewer, legs are ordered by the plan's root depths, and the rump
+   is set back by cos(yaw). All of this stays inside the existing attachment-safe ranges. A leg pair
+   with no contour evidence is then ordered by its feet (lower = nearer).
+3. Joint limits and the rump constants are read from the plan; `jointFor` and `rumpAnchor` no longer
+   keep their own tables.
+
+Side and front views without hidden legs are byte-identical between guidance 0 and 1 (tested).
+
+**Why gate three-quarter so strictly.** Children mostly draw side and front views. A false
+three-quarter reading would move a correct side-view head. Measured: all 12 earlier gallery animals fit
+their drawn view class. The new `anatomy-three-quarter-dog` fits three-quarter front (59 %, fit error
+3.9). No held-out real drawing is turned (a test guards this). The new `anatomy-sitting-cat` fits
+poorly (fit error 13.8) and is not turned. That case is why the residual gate exists.
+
+**Foot order only in turned views.** Ordering every unevidenced leg pair by foot height fixed the
+three-quarter dog but dropped held-out side accuracy from 2/5 to 0/5: held-out cat 12 draws its far
+feet lower. So the cue applies only when a preliminary fit already reads a confident three-quarter
+view. Held-out scores are then identical to before on every field.
+
+**Tail root fix (applies at every guidance).** A front-view tail drawn out to the side was rooted at the
+rump only at budgets of 11k–14k. At 5k, 8k, 9k, 10k, 20k and 30k it kept the drawn side pivot: the
+rump anchor is at the torso's midline, far from the visible join, so the collar check failed except by
+tessellation luck. The build now tries roots from the rump anchor towards the visible join (0, 25, 50,
+75, 90 %). Each root's depth is clamped inside the torso's local thickness, and a step is skipped if
+the torso is too thin there to be "behind". The first root that keeps the collar is used. Measured:
+rooted behind the body at every budget from 5k to 30k (test). Rejected: a separate hidden tail segment
+from the midline (more geometry for little visible gain), and keeping the drawn pivot (the "tail grows
+from the side" fault).
+
+**Also.** `AnatomyDebug.reference` stores coordinates in typed arrays. Plain-number tuples serialised
+differently between identical runs (V8 small integer against double), which broke the byte-identity
+test for empty corrections.
+
+**Measured** (Nolan's MacBook, Apple A18 Pro, Node v26.13.0): 313 engine tests pass; `npm run e2e`
+34/34 and `npm run e2e:visual` 4/4 on hardware ANGLE Metal. Full reconstruction median over 37 drawings
+(13 gallery animals, 24 held-out) with a cold analysis each time: 188.7 ms at guidance 0, 188.9 ms at 1.
+The fit takes a median 0.11 ms (max 0.15 ms). Triangles stay within the 11,000 default (front cat 9,686
+with hidden hind legs). Chromebook (Lenovo 500e Gen 4 / N100) timings are still pending.
+
+**Known limits.** The hidden hind legs sit only slightly behind the front pair: they must stay inside the
+torso's thin underside to remain attached. Sitting, lying and jumping fits are poor, so those poses
+never turn the animal. The sitting cat's tail merges into its haunch in the segmentation. Rear views
+are reported, not built.

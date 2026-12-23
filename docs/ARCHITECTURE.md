@@ -30,6 +30,9 @@ src/
     anatomy/              quadruped region analysis and independent skinned volumes
       depth.ts            T-junction evidence, anatomical sides and acyclic depth order
       anchors.ts          rump placement, depth shear and collar displacement bound
+      reference/          v10 reference body plans: plan.ts (generic skeleton, views, projection),
+                          quadruped.ts (the deformable plan, anchors, joint limits), pose.ts,
+                          fit.ts (viewpoint/pose/proportion fit against the drawn parts)
   recognition/            vendored Quick, Draw! CNN (magic-stationery) + SketchRecognizer; optional, main thread
   adapters/
     three/                EngineResult -> THREE.Group, materials, disposal, GLB export
@@ -260,6 +263,27 @@ estimates a rump position for tail roots and shears only Z when the parent
 surface can still support the collar. Orientation, depth ranks, and anchor
 names travel with the rig. The lab's Depth order overlay uses the relations,
 cuts, representative junctions, and pivots in the anatomy debug payload.
+
+## Reference-guided anatomy (contract v10)
+
+`anatomy/reference/` holds deformable 3D body plans. A plan is a skeleton of joints, bones, attachment
+anchors (shoulders, hips, rump, neck base, head top, face), eye normals and two ellipsoids (torso, head),
+in an animal frame (+x forward, +y up, +z left, torso height = 1). Proportions are parameters with wide
+ranges, so a horse, a cat and a dachshund are one plan. Only `quadruped` exists; `BodyPlan` is generic.
+
+`fit.ts` runs at the end of the analysis (and once before near/far naming). It measures the drawing's
+own proportions, instantiates the plan with them for each of 13 candidate viewpoints (front, side,
+three-quarter front and rear, rear, and three elevated variants), projects it analytically, and scores
+the projection against the drawn parts: head position and overlap with the torso, eye pair, ear
+spacing, muzzle, leg spread, foot stagger and tail root, plus a weak proportion prior and a view prior.
+Probabilities come from the costs. It reports the best viewpoint, alternatives, ambiguity, the
+residual (fit error), the pose (`pose.ts`) and the plan projected into the drawing for the lab.
+
+The build uses the fit by `AnatomyControls.referenceGuidance` (default 1): hidden hind legs at the hips
+in front views; and, only for a confident, unambiguous, well-fitting three-quarter view that agrees with
+the layout's facing, head, leg and rump depth from the plan, inside the same attachment-safe ranges as
+before. Plain side and front views are otherwise unchanged. The drawing-view silhouette never changes
+from the reference. Joint limits and rump constants are read from the plan (no duplicate tables).
 
 ## Extension points (not implemented)
 

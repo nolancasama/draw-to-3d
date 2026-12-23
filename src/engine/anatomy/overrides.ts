@@ -1,4 +1,4 @@
-import type { AnatomyDebug, AnatomyOverrides, AnatomyRole, AnatomyView } from '../types';
+import type { AnatomyDebug, AnatomyOverrides, AnatomyPose, AnatomyRole, AnatomyView } from '../types';
 import type { DepthRelation } from './depth';
 import type { LayoutPart } from './layout';
 import { describeRegions, type Region } from './regions';
@@ -8,10 +8,11 @@ type Report = NonNullable<AnatomyDebug['overrides']>[number];
 type Side = NonNullable<NonNullable<AnatomyOverrides['parts']>[number]['side']>;
 const roles = new Set<AnatomyRole>(['torso', 'head', 'neck', 'leg', 'arm', 'ear', 'muzzle', 'beak', 'tail', 'wing', 'fin', 'trunk', 'segment', 'body']);
 const views = new Set<AnatomyView>(['side-left', 'side-right', 'front', 'unknown']);
+const poses = new Set<AnatomyPose>(['standing', 'sitting', 'walking', 'lying', 'jumping']);
 const missingRegion = 'A point is outside the labelled regions.';
 
 export function hasAnatomyOverrides(value?: AnatomyOverrides): boolean {
-  return value?.view !== undefined || !!(value?.parts?.length || value?.attach?.length || value?.depth?.length || value?.pivots?.length);
+  return value?.view !== undefined || value?.viewYawDeg !== undefined || value?.pose !== undefined || !!(value?.parts?.length || value?.attach?.length || value?.depth?.length || value?.pivots?.length);
 }
 
 export function correctionLine(report: Report): string {
@@ -27,6 +28,9 @@ export class AnatomyCorrections {
   private readonly depthReports: Report[];
   private readonly pivotReports: Report[];
   readonly view: AnatomyView | undefined;
+  /** v10: hand-set viewpoint (degrees) and pose for the reference body plan. */
+  readonly viewYawDeg: number | undefined;
+  readonly pose: AnatomyPose | undefined;
   readonly explicitSides = new Set<number>();
   changedPartRoles = false;
 
@@ -39,6 +43,17 @@ export class AnatomyCorrections {
       const report = this.add('view', [value.view])[0];
       this.view = views.has(value.view) ? value.view : undefined;
       this.update(report, [], this.view !== undefined, this.view ? `Set the view to ${this.view}.` : 'The view is invalid.');
+    }
+    if (value.viewYawDeg !== undefined) {
+      const report = this.add('viewpoint', [value.viewYawDeg])[0];
+      const ok = typeof value.viewYawDeg === 'number' && Number.isFinite(value.viewYawDeg);
+      this.viewYawDeg = ok ? value.viewYawDeg : undefined;
+      this.update(report, [], ok, ok ? `Set the reference viewpoint to ${Math.round(value.viewYawDeg)}°.` : 'The viewpoint is invalid.');
+    }
+    if (value.pose !== undefined) {
+      const report = this.add('pose', [value.pose])[0];
+      this.pose = poses.has(value.pose) ? value.pose : undefined;
+      this.update(report, [], this.pose !== undefined, this.pose ? `Set the pose to ${this.pose}.` : 'The pose is invalid.');
     }
   }
 

@@ -34,7 +34,7 @@ test('capture anatomy screenshots', async ({ page }) => {
     }
     await page.getByTestId('mode-texture').click();
     await page.getByTestId('tab-debug').click();
-    for (const [overlay, tag] of [['anatomy', 'overlay'], ['volumes', 'hidden-contours'], ['depthOrder', 'depth'], ['silhouette', 'silhouette']]) {
+    for (const [overlay, tag] of [['anatomy', 'overlay'], ['volumes', 'hidden-contours'], ['depthOrder', 'depth'], ['silhouette', 'silhouette'], ['reference', 'reference']]) {
       const checkbox = page.getByTestId(`ov-${overlay}`);
       await checkbox.check();
       await viewportFrame(page);

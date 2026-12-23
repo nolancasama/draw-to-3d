@@ -3,13 +3,18 @@ import type { AnatomyView, Vec3 } from '../types';
 import type { createJointSurface } from './joints';
 import type { LayoutPart } from './layout';
 
-const RUMP_HEIGHT_SHARE = 0.37;
-const FRONT_RUMP_DEPTH_SHARE = 0.55;
-const SIDE_RUMP_DEPTH_SHARE = 0.2;
+import { FRONT_RUMP_DEPTH_SHARE, RUMP_HEIGHT_SHARE, SIDE_RUMP_DEPTH_SHARE } from './reference/quadruped';
 
-export function rumpAnchor(torso: LayoutPart, view: AnatomyView, halfDepth: number) {
+/**
+ * The tail root on the drawn torso (the reference plan's rump anchor). facing (v10): cos of the fitted
+ * yaw in a three-quarter view (+ faces the viewer, so the rump is farther away; - faces away, so the
+ * rump is nearer), scaled by the reference guidance; undefined keeps the plain front/side depth.
+ */
+export function rumpAnchor(torso: LayoutPart, view: AnatomyView, halfDepth: number, facing?: number) {
   const forwardX = view === 'side-right' ? 1 : view === 'side-left' ? -1 : 0;
-  const depth = -halfDepth * (view === 'front' ? FRONT_RUMP_DEPTH_SHARE : SIDE_RUMP_DEPTH_SHARE);
+  const depth = facing === undefined
+    ? -halfDepth * (view === 'front' ? FRONT_RUMP_DEPTH_SHARE : SIDE_RUMP_DEPTH_SHARE)
+    : -halfDepth * Math.sign(facing || 1) * (SIDE_RUMP_DEPTH_SHARE + (FRONT_RUMP_DEPTH_SHARE - SIDE_RUMP_DEPTH_SHARE) * Math.abs(facing));
   if (!forwardX) return { point: torso.pivot, width: 0, forwardX, depth };
   const ring = torso.rings[0];
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;

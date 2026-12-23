@@ -10,6 +10,7 @@ import { splitHeadByProfile } from './neck';
 import { contacts, labelQuadruped } from './template-quadruped';
 import { anatomyDepthPriors, applyDepthSides, findContourEvidence, resolveDepthOrder } from './depth';
 import { AnatomyCorrections, hasAnatomyOverrides, pointLabel } from './overrides';
+import { fitReference } from './reference/fit';
 
 export { prepareAnatomyInput } from './input';
 export type { AnatomyInput } from './input';
@@ -215,7 +216,10 @@ function analyze(input: AnatomyInput, corrections?: AnatomyCorrections): Anatomy
   const explicitSides = corrections && new Set([...corrections.explicitSides].map(label => regionToPart.get(label)?.id));
   // Rename sides in place so the original region sequence and texture labels stay stable.
   const evidence = [...contour, ...manualDepth];
-  const renamed = applyDepthSides(view, parts, evidence, explicitSides);
+  // A first reference fit tells whether the drawing depicts a turned animal (feet order near/far then).
+  const fitOptions = { viewYawDeg: corrections?.viewYawDeg, pose: corrections?.pose, viewOverride: corrections?.view };
+  const preliminary = rootPart.role === 'torso' ? fitReference(parts, view, decorations, fitOptions) : null;
+  const renamed = applyDepthSides(view, parts, evidence, explicitSides, preliminary?.threeQuarter ?? false);
   for (const r of debugRegions) if (r.partId) r.partId = renamed.get(r.partId) ?? r.partId;
   const occlusion = resolveDepthOrder(parts.map(p => p.id), [...evidence, ...anatomyDepthPriors(view, parts)]);
   corrections?.pivots(regionToPart, lookup);
@@ -228,11 +232,14 @@ function analyze(input: AnatomyInput, corrections?: AnatomyCorrections): Anatomy
   if (!full && !notes.length) notes.push('Only part of the quadruped structure could be recovered.');
   let boundaryInkPx = 0;
   for (let i = 0; i < N; i++) boundaryInkPx += boundary[i];
+  // v10: fit the reference body plan last, on the final part ids and sides.
+  const reference = rootPart.role === 'torso' ? fitReference(parts, view, decorations, fitOptions) : null;
   return {
+    reference,
     family: 'quadruped', view, status: full ? 'full' : 'partial', confidence, parts,
     hiddenLegsLikely: (view === 'side-left' || view === 'side-right') && parts.filter(p => p.role === 'leg').length <= 2,
     boundaryInk: { width: W, height: H, scale, data: boundary },
-    debug: { labels: labelGrid, regions: debugRegions, decorations, boundaryInkPx, occlusion, ...(corrections ? { overrides: corrections.reports } : {}) }, notes,
+    debug: { labels: labelGrid, regions: debugRegions, decorations, boundaryInkPx, occlusion, ...(reference ? { reference: reference.debug } : {}), ...(corrections ? { overrides: corrections.reports } : {}) }, notes,
   };
 }
 

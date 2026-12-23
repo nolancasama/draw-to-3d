@@ -4,6 +4,7 @@ import { applyOp, compositeOver, createRaster, renderLayer, type AnatomyDebug, t
 import { History, rgbaToHex, type LabState } from './state';
 import { PART_COLORS } from './partColors';
 import { drawDepthOverlay } from './depthOverlay';
+import { drawReferenceOverlay } from './referenceOverlay';
 import { correctionRegionAt, setCorrectionPivot } from './corrections';
 
 let opSeq = 0;
@@ -494,8 +495,8 @@ export class Editor {
         }
         c.fillStyle = '#ff6d00'; c.fillRect(a.pivot[0] - 3, a.pivot[1] - 3, 6, 6);
         const view = this.state.result?.anatomy?.view;
-        const label = view === 'front'
-          ? `${a.treatment}, ${(a.forwardM * 1000).toFixed(0)} mm towards viewer`
+        const label = view === 'front' || a.forwardM !== 0
+          ? `${a.treatment}, ${(Math.abs(a.forwardM) * 1000).toFixed(0)} mm ${a.forwardM < 0 ? 'away from' : 'towards'} viewer${view === 'front' ? '' : ' (three-quarter view)'}`
           : `${a.treatment}, no depth offset (side view)`;
         c.font = '12px system-ui, sans-serif';
         const w = c.measureText(label).width;
@@ -513,6 +514,7 @@ export class Editor {
       }
     }
     if (ov.depthOrder && an) drawDepthOverlay(c, an, st.maskScale, this.zoom);
+    if (ov.reference && an?.reference) drawReferenceOverlay(c, an.reference, this.state.result?.anatomy?.reference, this.zoom);
     const { at, pickingPivot } = this.state.correctionSelection;
     if (at && (ov.anatomy || ov.depthOrder || pickingPivot)) {
       const selection = correctionRegionAt(this.state.anatomyStagesForDrawing, at);

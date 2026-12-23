@@ -1,4 +1,31 @@
 {
+  "anatomy-three-quarter-dog": {
+    "view": "side-right",
+    "parts": [
+      {"point": [285, 320], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [360, 250], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [332, 440], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [293, 430], "role": "leg", "side": "far", "parent": "torso", "anchor": "shoulder"},
+      {"point": [210, 440], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [235, 425], "role": "leg", "side": "far", "parent": "torso", "anchor": "hip"},
+      {"point": [152, 250], "role": "tail", "side": "center", "parent": "torso", "anchor": "rump"},
+      {"point": [361, 153], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"},
+      {"point": [431, 154], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top"}
+    ],
+    "depth": [{"front": [360, 250], "back": [285, 320]}, {"front": [332, 440], "back": [285, 320]}, {"front": [285, 320], "back": [293, 430]}, {"front": [285, 320], "back": [235, 425]}]
+  },
+  "anatomy-sitting-cat": {
+    "view": "side-left",
+    "parts": [
+      {"point": [310, 340], "role": "torso", "side": "center", "parent": null, "anchor": "root"},
+      {"point": [245, 195], "role": "head", "side": "center", "parent": "torso", "anchor": "neck-base"},
+      {"point": [263, 490], "role": "leg", "side": "near", "parent": "torso", "anchor": "shoulder"},
+      {"point": [360, 470], "role": "leg", "side": "near", "parent": "torso", "anchor": "hip"},
+      {"point": [205, 135], "role": "ear", "side": "near", "parent": "head", "anchor": "head-top"},
+      {"point": [268, 128], "role": "ear", "side": "far", "parent": "head", "anchor": "head-top"}
+    ],
+    "depth": []
+  },
   "anatomy-outline-dog": {
     "view": "side-right",
     "parts": [

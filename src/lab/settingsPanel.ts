@@ -47,6 +47,7 @@ function sections(state: LabState): Section[] {
         control('headForward', 'Head forward offset', 'Front views: how far the head sits in front of the body, as a share of the safe range (it never floats). Side views: no effect, since forward is along the drawing there.'),
         control('headOverlap', 'Head-body overlap', 'How far head and body continue into each other behind the join, and how deeply a forward head stays pressed in.'),
         control('poissonInflation', 'Poisson inflation (experimental)', 'Higher values blend towards Monster Mash-style inflation for a smoother depth profile across each part.'),
+        control('referenceGuidance', 'Reference guidance', 'How far the fitted quadruped body plan places what the drawing cannot show: hidden hind legs in front views, and head, leg and rump depth in three-quarter views. 0 = drawing only. Never changes the drawn outline.'),
       ],
     },
     {

@@ -8,7 +8,7 @@ import { worldX, worldY } from '../methods/shared';
 import type { WorldFrame } from '../methods/types';
 import { anatomyControls, defaultMethodSettings } from '../settings';
 import type {
-  AnatomyAnchor, AnatomyControls, AnatomyInfo, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
+  AnatomyAnchor, AnatomyControls, AnatomyInfo, AnatomyReference, AnatomyPart, AnatomyRole, CollisionShape, ConversionSettings, Diagnostic, InflateSettings,
   JointConstraint, MeshPart, RasterImage, Vec3,
 } from '../types';
 import type { AnatomyLayout, LayoutPart } from './layout';
@@ -17,6 +17,7 @@ import type { ThicknessField } from './thickness';
 import { buildPartVolume, volumeParameters, type PartVolume } from './volumes';
 import { createJointSurface } from './joints';
 import { collarParentWeight, rumpAnchor, tryTailShear } from './anchors';
+import { quadrupedJoint } from './reference/quadruped';
 
 export const LIMB_DEPTH_SHARE = 0.5;
 /**
@@ -42,16 +43,19 @@ const OUTLINE_TOLERANCE = 0.05;
 const ANATOMY_ESTIMATE_SCALE = 0.7;
 const MAX_INFLUENCES = 4;
 const RUMP_JOIN_DISTANCE_SHARE = 0.25;
+/**
+ * Tail roots tried from the rump anchor (0) towards the visible join (1). The join itself is excluded:
+ * the torso has no thickness at its outline, so a root there could not be behind the body.
+ */
+const TAIL_ROOT_STEPS = [0, 0.25, 0.5, 0.75, 0.9];
+/** A stepped tail root stays within this share of the torso's local half-depth. */
+const TAIL_ROOT_DEPTH_SHARE = 0.8;
+/** ... and at least this share of the rump depth, or the step is not behind the body. */
+const TAIL_ROOT_MIN_DEPTH = 0.25;
 
+/** Joint limits per role: the reference body plan's articulation constraints. */
 export function jointFor(role: AnatomyRole, front: boolean): JointConstraint {
-  switch (role) {
-    case 'head': return { kind: 'ball', swingDeg: 40, twistDeg: 30 };
-    case 'neck': return { kind: 'ball', swingDeg: 30, twistDeg: 20 };
-    case 'leg': return front ? { kind: 'hinge', axis: [1, 0, 0], minDeg: -30, maxDeg: 30 } : { kind: 'hinge', axis: [0, 0, 1], minDeg: -60, maxDeg: 60 };
-    case 'tail': return { kind: 'ball', swingDeg: 70, twistDeg: 20 };
-    case 'ear': return { kind: 'hinge', axis: [0, 0, 1], minDeg: -20, maxDeg: 20 };
-    default: return { kind: 'fixed' };
-  }
+  return quadrupedJoint(role, front);
 }
 export interface AnatomyBuildOptions {
   inferHiddenLegs: boolean;
@@ -102,19 +106,39 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     if (next < 0) return 'The part hierarchy has a missing or cyclic parent.';
     order.push(pending.splice(next, 1)[0]);
   }
-  const entries: { lp: LayoutPart; source: 'drawn' | 'inferred'; volume: PartVolume; z: number }[] = [];
+  const entries: { lp: LayoutPart; source: 'drawn' | 'inferred'; volume: PartVolume; z: number; behind?: boolean }[] = [];
   for (const lp of order) {
     const volume = buildPartVolume(layout, lp, mpp, controls);
     if (typeof volume === 'string') return volume;
     entries.push({ lp, source: 'drawn', volume, z: 0 });
   }
   const inferred: string[] = [];
+  // v10: the reference body plan fitted in the analysis, used by the amount of referenceGuidance.
+  const guidance = controls.referenceGuidance, reference = guidance > 0 ? layout.reference ?? null : null;
+  const applied: string[] = [];
   if (opts.inferHiddenLegs && layout.hiddenLegsLikely && !front && !order.some((p) => p.role === 'leg' && sideOf(p) === 'far')) {
     for (const e of [...entries]) if (e.lp.role === 'leg' && sideOf(e.lp) === 'near')
       entries.push({ lp: { ...e.lp, id: e.lp.id.replace(/-near$/, '-far'), side: 'far' }, source: 'inferred', volume: e.volume, z: 0 });
     const n = entries.length - order.length;
     if (n) inferred.push(`The far-side legs were not drawn; ${n} were added behind the drawn legs, as mirror copies.`);
   }
+  // A front view shows the front legs; the body plan's hind legs stand behind them at the hips. Each is a
+  // copy of the front leg on its side, at the same drawn position (so the drawing-view silhouette is
+  // unchanged), set back behind the torso's midplane instead of in front of it.
+  if (reference && opts.inferHiddenLegs && front && !order.some((p) => p.role === 'leg' && p.id.startsWith('leg-back-'))) {
+    const before = entries.length;
+    for (const e of [...entries]) if (e.source === 'drawn' && e.lp.role === 'leg' && /^leg-front-(left|right)$/.test(e.lp.id))
+      entries.push({ lp: { ...e.lp, id: e.lp.id.replace('leg-front-', 'leg-back-') }, source: 'inferred', volume: e.volume, z: 0, behind: true });
+    const n = entries.length - before;
+    if (n) {
+      inferred.push(`The hind legs are hidden in this front view; ${n} were added behind the front legs at the hips, from the quadruped body plan.`);
+      applied.push(`Added ${n} hidden hind leg${n > 1 ? 's' : ''} at the hips.`);
+    }
+  }
+  // Confident three-quarter views: depth from the fitted plan (front end nearer the viewer when it faces
+  // us), blended with the side-view placement by the guidance. Side and front views keep their v9 placement.
+  const turned = reference?.threeQuarter ? reference : null;
+  const facing = turned ? turned.facing * guidance : undefined;
   const index = new Map(entries.map((e, i) => [e.lp.id, i]));
   const drawnIds = new Set(order.map((p) => p.id));
   const drawnDepth = layout.debug.occlusion ?? resolveDepthOrder([...drawnIds], anatomyDepthPriors(layout.view, order));
@@ -122,9 +146,15 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     ...drawnDepth.relations.filter((e) => drawnIds.has(e.front) && drawnIds.has(e.back)),
     ...anatomyDepthPriors(layout.view, entries.map((e) => e.lp)).filter((e) => !drawnIds.has(e.front) || !drawnIds.has(e.back)),
   ]);
+  // Hidden hind legs stand behind the torso (a view prior, like the side view's far legs).
+  for (const e of entries) if (e.behind) occlusion.relations.push({ front: root.id, back: e.lp.id, confidence: 0.35, evidence: 'anatomy' });
+  if (entries.some((e) => e.behind)) {
+    const resolved = resolveDepthOrder([...index.keys()], occlusion.relations);
+    occlusion.order = resolved.order; occlusion.relations = resolved.relations; occlusion.removed.push(...resolved.removed);
+  }
   occlusion.removed.unshift(...drawnDepth.removed);
   const depthRanks = new Map(occlusion.order.map((id, rank) => [id, rank]));
-  const rump = rumpAnchor(root, layout.view, entries[0].volume.halfDepth);
+  const rump = rumpAnchor(root, layout.view, entries[0].volume.halfDepth, facing);
   const meshes: MeshPart[] = [], rig: AnatomyPart[] = [], collision: CollisionShape[] = [], notes: Diagnostic[] = [];
   const surfaces = new Map<number, ReturnType<typeof createJointSurface>>();
   const base = defaultMethodSettings('inflate') as InflateSettings;
@@ -140,6 +170,8 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
     return Math.max(1e-6, x1 - x0, y1 - y0);
   };
   const rootExtent = extentOf(entries[0].volume.rings);
+  // Hidden hind legs (front views) take their front leg's resolution, so their drawing-view outline is
+  // exactly the front leg's and the drawn silhouette is unchanged.
   const share = entries.map((e) => e.lp.role === 'head' || e.lp.role === 'torso' || e.lp.role === 'neck' ? 1
     : Math.min(1, Math.max(0.5, Math.sqrt(extentOf(e.volume.rings) / rootExtent))));
   const resolutionOf = (resolution: number, j: number) => Math.max(ANATOMY_MIN_RESOLUTION, Math.round(resolution * share[j]));
@@ -179,8 +211,9 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
         parentHalf = Math.max(parentHalf, parent.volume.localHalfDepthAt(lp.pivot[0] + sx * reach, lp.pivot[1] + sy * reach));
       if (lp.role === 'head') {
-        const a = headAttachment(volume, parent.volume, parentHalf, lp, controls, front);
+        const a = headAttachment(volume, parent.volume, parentHalf, lp, controls, front, facing);
         e.z += a.forwardM;
+        if (facing && a.forwardM) applied.push(`The head sits ${Math.round(Math.abs(a.forwardM) * 1000)} mm ${a.forwardM > 0 ? 'towards' : 'away from'} the viewer (three-quarter view).`);
         if (opts.debug) layout.debug.attachments!.push({
           partId: lp.id, parentId: parent.lp.id, treatment: volume.filletRadius > 0 ? 'blended' : 'pressed', pivot: [lp.pivot[0], lp.pivot[1]],
           forwardM: a.forwardM, forwardDir: [0, 0, 1], filletRadiusPx: volume.filletRadius * scale, overlapPx: volume.parentOverlapPx, minPenetrationM: a.minPenetrationM,
@@ -203,7 +236,10 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       } else if (lp.role === 'leg' && (front || side === 'near' || side === 'far')) {
         const room = Math.max(0, parentHalf - volume.halfDepth * 0.6);
         const offset = Math.min(room, LIMB_DEPTH_SHARE * P.overlapDepth * parentHalf);
-        e.z += side === 'far' ? -offset : offset;
+        const plain = side === 'far' || e.behind ? -1 : 1;
+        // Three-quarter views: the plan's leg-root depth (-1 farthest .. 1 nearest), within the same safe range.
+        const planned = turned?.legDepth[lp.id];
+        e.z += offset * (planned === undefined ? plain : (1 - guidance) * plain + guidance * planned);
       }
     }
     // The fillet reads the parent's surface where this part's own depth placement put it. Ears stay
@@ -243,14 +279,30 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
       const occluded = occlusion.relations.some((r) => r.front === root.id && r.back === lp.id
         && r.evidence === 'contour' && r.confidence >= CONTOUR_CONFIDENCE_THRESHOLD);
       const remote = rump.forwardX !== 0 && Math.abs(lp.pivot[0] - rump.point[0]) > rump.width * RUMP_JOIN_DISTANCE_SHARE;
-      if (front || occluded || remote) {
-        const rootDepth = parent.z + (front || occluded ? rump.depth : 0);
-        const candidate = world(...rump.point, rootDepth);
-        inferredRoot = tryTailShear(g, lp.centerline, pivot, candidate, world, (i) => volume.collarWeightAt(...drawnCoords(i)), surface, blend, maxAngle);
+      if (front || occluded || remote || turned) {
+        const rootDepth = parent.z + (front || occluded || turned ? rump.depth : 0);
+        // The rump anchor first; if rotating about it would pull the collar off the body (the visible join
+        // is far from the anchor, e.g. a front-view tail drawn out to the side), step the root from the
+        // anchor towards the visible join at the same rump depth. The first root that keeps the collar
+        // attached is used, so the tail stays rooted behind the body as near the rump as is safe.
+        let share = 0;
+        for (const t of TAIL_ROOT_STEPS) {
+          const point: [number, number] = [rump.point[0] + t * (lp.pivot[0] - rump.point[0]), rump.point[1] + t * (lp.pivot[1] - rump.point[1])];
+          // Towards the outline the torso thins: keep the root inside its local depth there.
+          const local = TAIL_ROOT_DEPTH_SHARE * parent.volume.localHalfDepthAt(point[0], point[1]);
+          // Not behind (or, facing away, in front of) the torso there: not a rump root.
+          if (t > 0 && local < TAIL_ROOT_MIN_DEPTH * Math.abs(rootDepth - parent.z)) continue;
+          const depth = rootDepth < parent.z ? Math.max(rootDepth, parent.z - local) : Math.min(rootDepth, parent.z + local);
+          const candidate = world(...point, t === 0 ? rootDepth : depth);
+          if (tryTailShear(g, lp.centerline, pivot, candidate, world, (i) => volume.collarWeightAt(...drawnCoords(i)), surface, blend, maxAngle)) {
+            inferredRoot = true; share = t; anchorPivot = point; pivot = candidate;
+            break;
+          }
+        }
         if (inferredRoot) {
-          anchorPivot = rump.point;
-          pivot = candidate;
-          inferred.push('The tail is rooted at the rump; its depth eases back to the drawn depth along the tail.');
+          inferred.push(share === 0 ? 'The tail is rooted at the rump; its depth eases back to the drawn depth along the tail.'
+            : `The tail is rooted behind the body, ${Math.round(share * 100)} % of the way from the rump anchor to its visible join (nearer would loosen the joint); its depth eases back to the drawn depth along the tail.`);
+          if (turned) applied.push('The tail is rooted at the rump at the three-quarter view\'s depth.');
         } else inferred.push('The tail keeps its drawn pivot because the rump placement would lose the attached collar at the joint limits.');
       }
     }
@@ -329,12 +381,21 @@ export function buildAnatomy(layout: AnatomyLayout, settings: ConversionSettings
   const length = Math.hypot(...forward);
   const orientation: NonNullable<AnatomyInfo['orientation']> = {
     forward: length > 0 ? [forward[0] / length, forward[1] / length, forward[2] / length] : [0, 0, 1],
-    viewYawDeg: 90 * rump.forwardX, confidence: head && layout.view !== 'unknown' ? layout.confidence : Math.min(0.25, layout.confidence),
+    viewYawDeg: turned ? turned.info.view.yawDeg : 90 * rump.forwardX, confidence: head && layout.view !== 'unknown' ? layout.confidence : Math.min(0.25, layout.confidence),
   };
+  if (turned) {
+    applied.push(`Leg, head and rump depth follow the ${turned.info.view.label} viewpoint.`);
+    inferred.push(`The drawing reads as a ${turned.info.view.label} view (${Math.round(turned.info.confidence * 100)} %): depth follows the reference body plan.`);
+  }
+  if (layout.reference && opts.debug && layout.debug.reference) {
+    const built = new Set(entries.filter((e) => e.source === 'inferred').map((e) => e.lp.id));
+    for (const b of layout.debug.reference.bones) if (b.status !== 'observed') b.status = b.partId && built.has(b.partId) ? 'inferred' : 'hidden';
+  }
+  const referenceInfo: AnatomyReference | undefined = layout.reference ? { ...layout.reference.info, guidance, applied } : undefined;
   return {
     parts: meshes, collision, notes, triangles,
     anatomy: { family: layout.family, view: layout.view, status: layout.status, confidence: layout.confidence,
-      parts: rig, inferred, orientation, depthOrder: occlusion.order },
+      parts: rig, inferred, orientation, depthOrder: occlusion.order, ...(referenceInfo ? { reference: referenceInfo } : {}) },
   };
 }
 
@@ -349,9 +410,12 @@ export function headMinPenetrationShare(headOverlap: number): number { return 0.
  * thin rim pixel neither allows nor forbids it). At 1 the head is as far forward as it can be without floating.
  * In a side view the animal's forward direction is in the drawing plane: no offset, silhouette kept.
  */
-function headAttachment(head: PartVolume, parent: PartVolume, parentHalf: number, lp: LayoutPart, c: AnatomyControls, front: boolean) {
+function headAttachment(head: PartVolume, parent: PartVolume, parentHalf: number, lp: LayoutPart, c: AnatomyControls, front: boolean, facing?: number) {
   const minPenetrationM = headMinPenetrationShare(c.headOverlap) * Math.min(head.halfDepth, parentHalf);
-  if (!front || c.headForward <= 0) return { forwardM: 0, minPenetrationM };
+  // v10, three-quarter views: the head is offset along the fitted facing (cos yaw × guidance), at
+  // least headForward of the safe range; towards the viewer when the animal faces us, away otherwise.
+  const share = front ? c.headForward : facing ? Math.sign(facing) * Math.max(c.headForward, Math.abs(facing)) : 0;
+  if (share === 0 || (front && c.headForward <= 0)) return { forwardM: 0, minPenetrationM };
   const { crop } = head, sums: number[] = [];
   for (let y = 0; y < crop.height; y += 1) for (let x = 0; x < crop.width; x += 1) {
     if (!crop.mask[y * crop.width + x]) continue;
@@ -361,7 +425,7 @@ function headAttachment(head: PartVolume, parent: PartVolume, parentHalf: number
   }
   sums.sort((a, b) => a - b);
   const reach = sums.length ? sums[Math.floor(0.75 * (sums.length - 1))] : parentHalf + head.localHalfDepthAt(lp.pivot[0], lp.pivot[1]);
-  return { forwardM: c.headForward * Math.max(0, reach - minPenetrationM), minPenetrationM };
+  return { forwardM: share * Math.max(0, reach - minPenetrationM), minPenetrationM };
 }
 
 /**

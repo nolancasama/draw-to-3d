@@ -12,6 +12,13 @@ export const ANATOMY_DEPTH_CONFIDENCE = 0.35;
 export const CONTOUR_CONFIDENCE_THRESHOLD = 0.65;
 export const SIDE_EVIDENCE_THRESHOLD = 0.65;
 const SIDE_EVIDENCE_MARGIN = 0.15;
+/**
+ * In a drawing the reference fit reads as turned (three-quarter), a leg pair without contour evidence
+ * is ordered by its feet: a foot drawn this much lower (share of the torso's height) is the nearer leg,
+ * since a drawer depicting depth sees the ground from slightly above. Not used for plain side views:
+ * real sketches stagger their feet without meaning depth (held-out cat 12 draws its far feet lower).
+ */
+export const FOOT_DEPTH_MARGIN = 0.08;
 const MIN_ARM_DISTANCE = 3;
 const MAX_ARM_DISTANCE = 12;
 const MIN_STRAIGHT_ANGLE = 150 * Math.PI / 180;
@@ -110,7 +117,7 @@ function mergeRelations(relations: readonly DepthRelation[]): Map<string, DepthR
 }
 
 /** Assign near/far from evidence within an existing anatomical pair, keeping its attachment. */
-export function applyDepthSides(view: AnatomyView, parts: LayoutPart[], evidence: DepthRelation[], explicit?: ReadonlySet<string | undefined>): Map<string, string> {
+export function applyDepthSides(view: AnatomyView, parts: LayoutPart[], evidence: DepthRelation[], explicit?: ReadonlySet<string | undefined>, turned = false): Map<string, string> {
   const renamed = new Map<string, string>();
   if (view === 'side-left' || view === 'side-right') {
     // Hand depth corrections (confidence 1) decide a pair like confident contour evidence.
@@ -120,6 +127,15 @@ export function applyDepthSides(view: AnatomyView, parts: LayoutPart[], evidence
       const against = contour.get(pairKey(back, front))?.confidence ?? 0;
       return p >= SIDE_EVIDENCE_THRESHOLD && p - against >= SIDE_EVIDENCE_MARGIN;
     };
+    const torso = parts.find(p => p.role === 'torso');
+    let torsoHeight = 0;
+    if (torso) {
+      const ring = torso.rings[0];
+      let y0 = Infinity, y1 = -Infinity;
+      for (let i = 1; i < ring.length; i += 2) { y0 = Math.min(y0, ring[i]); y1 = Math.max(y1, ring[i]); }
+      torsoHeight = y1 - y0;
+    }
+    const footY = (p: LayoutPart) => p.centerline && p.centerline.length >= 2 ? p.centerline[p.centerline.length - 1] : null;
     for (const near of parts) {
       if (sideOf(near) !== 'near' || !near.parent) continue;
       const far = parts.find(p => p.id === near.id.replace(/-near$/, '-far') && p.parent === near.parent);
@@ -130,7 +146,11 @@ export function applyDepthSides(view: AnatomyView, parts: LayoutPart[], evidence
       const farWins = wins(far.id, near.id);
       const nearWins = wins(near.id, far.id);
       const farCrosses = wins(far.id, parent) && wins(parent, near.id);
-      if (farWins || (!nearWins && farCrosses)) {
+      // No contour evidence either way: the lower foot is the nearer leg.
+      const nearFoot = near.role === 'leg' ? footY(near) : null, farFoot = far.role === 'leg' ? footY(far) : null;
+      const lowerFar = turned && !farWins && !nearWins && !farCrosses && torsoHeight > 0 && nearFoot !== null && farFoot !== null
+        && !wins(near.id, parent) && !wins(parent, far.id) && farFoot - nearFoot > FOOT_DEPTH_MARGIN * torsoHeight;
+      if (farWins || (!nearWins && farCrosses) || lowerFar) {
         renamed.set(near.id, far.id);
         renamed.set(far.id, near.id);
       }

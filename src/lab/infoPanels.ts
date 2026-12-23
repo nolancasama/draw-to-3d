@@ -1,14 +1,30 @@
-import type { ConversionResult, Measured, PhysicalProperties, Vec3 } from '../engine';
+import type { AnatomyReference, ConversionResult, Measured, PhysicalProperties, Vec3 } from '../engine';
 import type { ViewportStats } from './viewport';
 import type { LabState } from './state';
 import { DEPTH_OVERLAY_COLORS } from './depthOverlay';
 import { buildCorrections } from './corrections';
+import { REFERENCE_OVERLAY_COLORS } from './referenceOverlay';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const m = (v: number) => (Math.abs(v) >= 1 ? `${v.toFixed(3)} m` : `${(v * 100).toFixed(1)} cm`);
 const vec = (v: Vec3, f: (n: number) => string) => v.map(f).join(' × ');
 function measured<T>(x: Measured<T>, f: (v: T) => string): string {
   return x.available ? esc(f(x.value)) : `<span class="na" title="${esc(x.reason)}">not available</span>`;
+}
+
+/** v10: the reference body plan fitted to the drawing, for the Reconstruction panel. */
+function referenceRows(ref: AnatomyReference): [string, string][] {
+  const pct = (p: number) => `${Math.round(p * 100)} %`;
+  const source = ref.source === 'override' ? ' (set by hand)' : ref.source === 'view-override' ? ' (from the view correction)' : '';
+  const alts = ref.alternatives.slice(1).filter((a) => a.probability >= 0.01).map((a) => `${esc(a.label)} ${pct(a.probability)}`).join(' · ');
+  const proportions = Object.entries(ref.proportions).map(([k, v]) => `${esc(k)} ${v}`).join(', ');
+  return [
+    ['Body plan', `<span data-testid="reference-plan">${esc(ref.plan)}</span>`],
+    ['Viewpoint', `<span data-testid="reference-view">${esc(ref.view.label)} · ${pct(ref.confidence)}${source}</span> · fit error ${ref.fitError.toFixed(1)}${ref.fitError > 8 ? ' <span class="fail">poor</span>' : ''}${ref.ambiguous ? ' <span class="fail">ambiguous</span>' : ''}${alts ? `<br><small>also: ${alts}</small>` : ''}`],
+    ['Pose', `<span data-testid="reference-pose">${esc(ref.pose.kind)}</span> · ${pct(ref.pose.confidence)}<br><small>${ref.pose.evidence.map(esc).join(' ')}</small>`],
+    ['Proportions', `<small title="Measured from the drawing, in torso heights">${proportions}</small>`],
+    ['Reference guidance', `<span data-testid="reference-applied">${pct(ref.guidance)}${ref.applied.length ? `: ${ref.applied.map(esc).join(' ')}` : ': nothing changed'}</span>`],
+  ];
 }
 
 function propertiesTable(p: PhysicalProperties, density: number): string {
@@ -53,6 +69,7 @@ export function renderResults(host: HTMLElement, state: LabState): void {
       ['Time', `<span data-testid="recon-ms">${d.totalMs.toFixed(0)}</span> ms`],
       ...(r.anatomy ? [['Body parts', `<span data-testid="recon-parts">${r.anatomy.parts.length}</span>`] as [string, string]] : []),
       ...(orientation ? [['Orientation', `<span data-testid="anatomy-orientation">Yaw ${orientation.viewYawDeg > 0 ? '+' : ''}${orientation.viewYawDeg}° · ${Math.round(orientation.confidence * 100)}% sure<br>Forward (${orientation.forward.map((v) => v.toFixed(2)).join(', ')})</span>`] as [string, string]] : []),
+      ...(r.anatomy?.reference ? referenceRows(r.anatomy.reference) : []),
       ...(depthOrder?.length ? [['Depth order', `<span data-testid="anatomy-depth-order" title="Nearest first">${depthOrder.map((id, i) => `${i} ${esc(id)}`).join(' → ')}</span>`] as [string, string]] : []),
       ...(silhouette ? [['Silhouette IoU', `<span data-testid="anatomy-silhouette-iou" title="Intersection over union of the projected mesh and drawn silhouette">${(silhouette.iou * 100).toFixed(1)}%</span> · ${silhouette.missingPx.toLocaleString()} missing px · ${silhouette.extraPx.toLocaleString()} extra px`] as [string, string]] : []),
       ...(r.anatomy && d.stages?.anatomy?.volumes?.length ? [['Part thickness', `<span data-testid="part-depths">${d.stages.anatomy.volumes
@@ -132,6 +149,8 @@ export function buildDebug(host: HTMLElement, state: LabState, hooks: DebugHooks
       <label class="check"><input type="checkbox" data-ov="attachment" data-testid="ov-attachment"> Head attachment: <span style="color:#00a0b0">head–body overlap</span>, pivot, forward offset</label><br>
       <label class="check"><input type="checkbox" data-ov="depthOrder" data-testid="ov-depthOrder"> Depth order</label>
       <p class="note">0 = nearest. <span style="color:${DEPTH_OVERLAY_COLORS.contour}">Contour</span>, <span style="color:${DEPTH_OVERLAY_COLORS.anatomy}">anatomy</span> and <span style="color:${DEPTH_OVERLAY_COLORS.override}">correction</span> arrows run front to back. Dashed arrows were removed.</p>
+      <label class="check"><input type="checkbox" data-ov="reference" data-testid="ov-reference"> Reference anatomy</label>
+      <p class="note">The fitted body plan: <span style="color:${REFERENCE_OVERLAY_COLORS.near}">near/left</span>, <span style="color:${REFERENCE_OVERLAY_COLORS.far}">far/right</span> and <span style="color:${REFERENCE_OVERLAY_COLORS.center}">midline</span> bones (solid = drawn, dashed = not drawn, <span style="color:${REFERENCE_OVERLAY_COLORS.inferred}">magenta = added</span>), <span style="color:${REFERENCE_OVERLAY_COLORS.anchor}">anchors</span> with their drawn joins, and the <span style="color:${REFERENCE_OVERLAY_COLORS.forward}">rump → head</span> arrow.</p>
       <label class="check"><input type="checkbox" data-ov="missing" data-testid="ov-missing"> Missing silhouette (magenta)</label><br>
       <label class="check"><input type="checkbox" data-ov="silhouette" data-testid="ov-silhouette"> Silhouette match <span style="color:#d01010">missing</span> / <span style="color:#1464ef">extra</span></label>
     </div>

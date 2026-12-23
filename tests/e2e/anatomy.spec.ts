@@ -215,3 +215,40 @@ test('a hand correction from the Corrections panel regenerates the reconstructio
   await expect.poll(async () => { await lab.settle(page); return (await legs()).join(' '); }).toBe(before.join(' '));
   await expectNoErrors(errors);
 });
+
+test('the Reference anatomy overlay, viewpoint correction and guidance slider drive the reconstruction', async ({ page }) => {
+  const errors = await openLab(page);
+  await lab.loadGallery(page, 'anatomy-front-cat');
+  await lab.settle(page);
+  const state = () => page.evaluate(() => {
+    const r = (window as any).__lab.state.result;
+    return { hidden: r.anatomy.parts.filter((p: any) => p.source === 'inferred').map((p: any) => p.id).sort(),
+      view: r.anatomy.reference?.view.yawDeg, source: r.anatomy.reference?.source, bones: r.diagnostics.stages.anatomy.reference?.bones.length ?? 0 };
+  });
+  const front = await state();
+  expect(front.hidden).toEqual(['leg-back-left', 'leg-back-right']);
+  expect(front.bones).toBeGreaterThan(8);
+  await expect(page.getByTestId('reference-plan')).toHaveText('quadruped');
+  await expect(page.getByTestId('reference-view')).toContainText('front');
+  // The overlay draws on the drawing canvas.
+  await page.locator('.tabs [data-tab=debug]').click();
+  const blank = await page.getByTestId('draw-overlay').screenshot();
+  await page.getByTestId('ov-reference').check();
+  await page.waitForTimeout(150);
+  expect((await page.getByTestId('draw-overlay').screenshot()).equals(blank)).toBe(false);
+  // Guidance 0: no hidden hind legs; back to 100: they return.
+  await page.locator('.tabs [data-tab=settings]').click();
+  await page.getByTestId('setting-anatomy-referenceGuidance').fill('0');
+  await expect.poll(async () => { await lab.settle(page); return (await state()).hidden.length; }).toBe(0);
+  await page.getByTestId('setting-anatomy-referenceGuidance').fill('100');
+  await expect.poll(async () => { await lab.settle(page); return (await state()).hidden.length; }).toBe(2);
+  // A viewpoint correction regenerates the semantic reconstruction (reported as a hand setting).
+  await page.locator('.tabs [data-tab=debug]').click();
+  await page.getByTestId('correction-viewpoint').selectOption('45');
+  await expect.poll(async () => { await lab.settle(page); return (await state()).source; }).toBe('override');
+  expect((await state()).view).toBe(45);
+  await expect(page.getByTestId('reference-view')).toContainText('set by hand');
+  await page.getByTestId('correction-clear').click();
+  await expect.poll(async () => { await lab.settle(page); return (await state()).source; }).toBe('fitted');
+  await expectNoErrors(errors);
+});
